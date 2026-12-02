@@ -21,14 +21,15 @@ state machine, enforced declaratively in
 `u19_pipeline/nwb_export/state_machine.py:38-49`:
 
 ```
-QUEUED → DATA_VALIDATION → PROCESSING → VALIDATION → COMPLETED
-                                             ↘ UPLOAD → UPLOADED ↗
+QUEUED → DATA_VALIDATION → PROCESSING → VALIDATION (review) → UPLOAD → UPLOADED → COMPLETED
 Any of the above → FAILED (terminal)
 ```
 
-`UPLOAD`/`UPLOADED` is only entered if the job requested a DANDI upload;
-otherwise `VALIDATION` goes straight to `COMPLETED`. `COMPLETED` and `FAILED`
-are terminal — nothing transitions out of them. `state_machine.py` is
+`VALIDATION` is the review state. The file stays on disk and the website
+shows its path; the worker skips the job until its owner chooses a dandiset
+and requests an upload, which records the choice in `NwbExportJobDandi` and
+moves the job to `UPLOAD`. A file that is never uploaded stays in review.
+`COMPLETED` and `FAILED` are terminal — nothing transitions out of them. `state_machine.py` is
 currently descriptive (`is_valid_transition` / `assert_valid_transition`) but
 not yet called from the handler below; the handler enforces the same shape by
 construction (each stage method only ever proposes one of two next states:
@@ -57,19 +58,15 @@ per-job so one bad job can't wedge the whole batch; it is recorded as a
 
 Stage methods share a return contract: `(success: bool, error_info: dict)`
 where `error_info` has `error_message` (truncated to 255 chars — the column
-width) and `error_exception` (4095 chars). `process_upload` additionally
-smuggles the next status through `error_info["_next_status"]`, since it must
-choose between `UPLOAD`→`UPLOADED` and `UPLOAD`/`VALIDATION`→`COMPLETED`
-depending on whether a DANDI upload was requested; the dispatch loop pops
-that key back out (`:114-123`).
+width) and `error_exception` (4095 chars).
 
 | Stage | Method | What it does | Where it can fail |
 |---|---|---|---|
 | QUEUED → DATA_VALIDATION | `process_data_validation` (`:191-264`) | For each row in `NwbExportModality` for this job, branch on `modality_name` and call that modality's `validate_*_data_exists` function. | Any modality's validator returns `(False, msg)`, or raises — becomes `ValueError`, caught, job → `FAILED`. |
 | DATA_VALIDATION → PROCESSING | `process_nwb_conversion` (`:266-324`) | Parses `export_parameters`, resolves input paths (`resolve_input_paths`), calls `run_conversion_to_file` (shared with the CLI — see §1.3), writes `actual_file_size_gb`. | Missing/unresolvable source files, converter exceptions (including cross-repo `tank_lab_to_nwb` errors — see §5), disk write failures. |
 | PROCESSING → VALIDATION | `process_validation` (`:326-457`) | Opens the written NWB file with `h5py` and checks it has top-level keys; if `nwbinspector` is importable, runs `inspect_nwbfile` and counts errors/warnings. Inserts (or replaces) one `NwbExportValidation` row. | HDF5 won't open, or NWB Inspector reports `ERROR`-importance messages. `nwbinspector` not being installed is *not* a failure — it's skipped and `nwb_inspector_passed` is left `True`. |
-| VALIDATION → UPLOAD/COMPLETED | `process_upload` (`:459-538`) | If the job has no `NwbExportJobDandi` row, finalizes straight to `COMPLETED`. Otherwise checks `can_upload_to_dandi(user_id)`, fetches the decrypted API key, and uploads via `DandiUploadClient`. | No DANDI credentials configured for a job that requested upload (a requested upload is never silently skipped — this is a hard failure, not a fallback to `COMPLETED`), or the DANDI client raising. |
-| UPLOAD → UPLOADED/COMPLETED | `process_upload` again | Same method handles both `VALIDATION` and `UPLOAD` entry points. | Same as above. |
+| VALIDATION → UPLOAD | the website (NWB Export Jobs page) | The owner reviews the file, picks one of their registered dandisets, and requests the upload. Not a worker stage. | — |
+| UPLOAD → UPLOADED | `process_upload` | Reads the job's `NwbExportJobDandi` row, checks it targets the configured DANDI server, decrypts the owner's API key for that server, and uploads into the dandiset's draft via `DandiUploadClient`. | No dandiset row, a row for another server, no saved API key, or the DANDI client raising (for example a key that does not own the dandiset). The message is also stored in `upload_error_message`. |
 | UPLOADED → COMPLETED | inline in `pipeline_handler_main` (`:125-131`) | No-op finalize; upload already succeeded. | Not expected to fail. |
 
 Note on `process_upload`'s recorded asset id: the neuroconv/DANDI upload

@@ -17,6 +17,8 @@ import datajoint as dj
 
 from u19_pipeline.nwb_export.credentials_crypto import decrypt_api_key, encrypt_api_key
 from u19_pipeline.nwb_export.dandi.eligibility import is_eligible_for_upload
+from u19_pipeline.nwb_export.dandi.instance import FLAG_NAME as DANDI_FLAG
+from u19_pipeline.nwb_export.dandi.instance import DandiServer, server_for
 from u19_pipeline.nwb_export_enums import NwbExportStatusEnum
 
 schema = dj.schema(dj.config["custom"]["database.prefix"] + "nwb_production")
@@ -56,7 +58,7 @@ class NwbExportStatus(dj.Lookup):
         (
             int(NwbExportStatusEnum.VALIDATION),
             "VALIDATION",
-            "Validating NWB output (NWB Inspector, HDF5, metadata)",
+            "NWB file validated; ready for the user to review and upload to DANDI",
             False,
         ),
         (
@@ -138,8 +140,8 @@ class DandiCredentials(dj.Manual):
     """
     Store user DANDI credentials for optional upload functionality.
 
-    API key is stored encrypted. Both API key AND dandiset ID must be present
-    to enable DANDI upload; either can be NULL to skip the upload stage.
+    API key is stored encrypted, with the DANDI server it belongs to
+    (``dandi_instance``). A key saved for another server is ignored.
 
     Security note: In production, dandi_api_key should be encrypted via:
     - Application-level encryption (e.g., AES-256 with per-tenant keys)
@@ -151,6 +153,8 @@ class DandiCredentials(dj.Manual):
     user_id: VARCHAR(64)             # User identifier
     ---
     dandi_api_key=NULL: VARCHAR(256) # DANDI API key (AES-256-GCM encrypted)
+    dandi_instance=NULL: VARCHAR(16) # DANDI server the key is for ('production' or 'sandbox')
+    dandi_username=NULL: VARCHAR(255) # DANDI account the key belongs to
     created_timestamp: DATETIME      # When credentials were created
     updated_timestamp=NULL: DATETIME # When credentials were last updated
     """
@@ -172,6 +176,7 @@ class DandiRegisteredDandiset(dj.Manual):
     ---
     description=NULL: VARCHAR(256)    # Human-readable description
     is_default=0: BOOLEAN             # Whether this is the user's default dandiset
+    dandi_instance=NULL: VARCHAR(16)  # DANDI server the dandiset is on
     created_timestamp: DATETIME       # When this entry was registered
     """
 
@@ -189,6 +194,7 @@ class NwbExportJobDandi(dj.Manual):
     -> NwbExportJob
     ---
     dandiset_id: VARCHAR(32)         # DANDI dandiset ID for this job
+    dandi_instance=NULL: VARCHAR(16) # DANDI server the upload goes to
     upload_status: TINYINT           # Status of DANDI upload
     dandi_asset_id=NULL: VARCHAR(64) # DANDI asset ID on upload success
     upload_timestamp=NULL: DATETIME   # When upload completed
@@ -397,70 +403,100 @@ def get_job_history(job_key: dict[str, Any]) -> list[dict[str, Any]]:
     return sorted(history, key=lambda x: x["status_timestamp"])
 
 
-def save_dandi_api_key(user_id: str, api_key: str) -> None:
+def dandi_server() -> DandiServer:
+    """The DANDI server this database uploads to (``dandi_instance`` feature flag)."""
+    from u19_pipeline import lab
+
+    values = (lab.FeatureFlag & {"flag_name": DANDI_FLAG}).fetch("flag_value")
+    return server_for(values[0] if len(values) else None)
+
+
+def _on(server: DandiServer | None) -> str:
+    return (server or dandi_server()).name
+
+
+def save_dandi_api_key(
+    user_id: str,
+    api_key: str,
+    *,
+    dandi_username: str | None = None,
+    server: DandiServer | None = None,
+) -> None:
     """
-    Persist (or update) a user's encrypted DANDI API key.
+    Persist (or replace) a user's encrypted DANDI API key for one server.
 
     Args:
         user_id: User identifier.
         api_key: Plaintext API key; encrypted before storage.
+        dandi_username: DANDI account the key belongs to, if verified.
+        server: DANDI server the key is for; the configured server by default.
     """
     now = datetime.now()
-    exists = bool(DandiCredentials & {"user_id": user_id})
-    if exists:
-        DandiCredentials.update1(
-            {
-                "user_id": user_id,
-                "dandi_api_key": encrypt_api_key(api_key),
-                "updated_timestamp": now,
-            }
-        )
+    row = {
+        "user_id": user_id,
+        "dandi_api_key": encrypt_api_key(api_key),
+        "dandi_instance": _on(server),
+        "dandi_username": dandi_username,
+    }
+    if DandiCredentials & {"user_id": user_id}:
+        DandiCredentials.update1({**row, "updated_timestamp": now})
     else:
-        DandiCredentials.insert1(
-            {
-                "user_id": user_id,
-                "dandi_api_key": encrypt_api_key(api_key),
-                "created_timestamp": now,
-            }
-        )
+        DandiCredentials.insert1({**row, "created_timestamp": now})
+
+
+def get_dandi_api_key(user_id: str, server: DandiServer | None = None) -> str | None:
+    """The user's decrypted API key for *server*, or None if none is saved for it."""
+    rows = (
+        DandiCredentials & {"user_id": user_id, "dandi_instance": _on(server)}
+    ).fetch("dandi_api_key")
+    return decrypt_api_key(rows[0]) if len(rows) and rows[0] else None
 
 
 def get_dandi_api_key_masked(user_id: str) -> str | None:
     """
     Return a masked representation of the stored API key for safe UI display.
 
-    Returns ``None`` if no key is stored, otherwise ``"dandi-..." + last-4``.
+    Returns ``None`` if no key is stored, otherwise the first 6 and last 4 characters.
 
     Args:
         user_id: User identifier.
     """
     try:
-        record = (DandiCredentials & {"user_id": user_id}).fetch1()
-        raw = decrypt_api_key(record.get("dandi_api_key"))
-        if not raw:
-            return None
-        # Show first 6 + masked middle + last 4
-        if len(raw) <= 10:
-            return "****"
-        return raw[:6] + "…" + raw[-4:]
+        raw = get_dandi_api_key(user_id)
     except Exception:
         return None
+    if not raw:
+        return None
+    return "****" if len(raw) <= 10 else raw[:6] + "…" + raw[-4:]
 
 
-def list_user_dandisets(user_id: str) -> list[dict[str, Any]]:
+def list_user_dandisets(
+    user_id: str, server: DandiServer | None = None
+) -> list[dict[str, Any]]:
     """
-    Return all dandisets registered by *user_id*, default first.
+    Return the dandisets *user_id* registered on *server*, default first.
 
     Args:
         user_id: User identifier.
+        server: DANDI server; the configured server by default.
 
     Returns:
         List of dicts with keys: dandiset_id, description, is_default, created_timestamp.
     """
-    rows = (DandiRegisteredDandiset & {"user_id": user_id}).fetch(as_dict=True)
+    rows = (
+        DandiRegisteredDandiset & {"user_id": user_id, "dandi_instance": _on(server)}
+    ).fetch(as_dict=True)
     return sorted(
         rows, key=lambda r: (not r.get("is_default", False), r["dandiset_id"])
     )
+
+
+def _clear_default(user_id: str, instance: str) -> None:
+    for row in (
+        DandiRegisteredDandiset
+        & {"user_id": user_id, "dandi_instance": instance, "is_default": 1}
+    ).fetch("KEY"):
+        DandiRegisteredDandiset.update1({**row, "is_default": 0})
 
 
 def add_user_dandiset(
@@ -468,35 +504,34 @@ def add_user_dandiset(
     dandiset_id: str,
     description: str | None = None,
     is_default: bool = False,
+    server: DandiServer | None = None,
 ) -> None:
     """
-    Register a dandiset for *user_id*.  If *is_default* is True, any existing
-    default is cleared first (only one default allowed per user).
+    Register (or re-register) a dandiset on *server* for *user_id*.
+
+    If *is_default* is True, the user's previous default on that server is cleared
+    (only one default per server).
 
     Args:
         user_id: User identifier.
         dandiset_id: DANDI dandiset ID, e.g. ``'000123'``.
-        description: Optional human-readable label.
+        description: Optional human-readable label, such as the dandiset title.
         is_default: Whether to make this the default dandiset.
+        server: DANDI server; the configured server by default.
     """
-    if is_default:
-        # Clear any existing default for this user
-        existing_defaults = (
-            DandiRegisteredDandiset & {"user_id": user_id, "is_default": 1}
-        ).fetch(as_dict=True)
-        for row in existing_defaults:
-            DandiRegisteredDandiset.update1({**row, "is_default": 0})
-
-    DandiRegisteredDandiset.insert1(
-        {
-            "user_id": user_id,
-            "dandiset_id": dandiset_id,
-            "description": description or "",
-            "is_default": int(is_default),
-            "created_timestamp": datetime.now(),
-        },
-        skip_duplicates=True,
-    )
+    instance = _on(server)
+    row = {
+        "user_id": user_id,
+        "dandiset_id": dandiset_id,
+        "description": description or "",
+        "is_default": int(is_default),
+        "dandi_instance": instance,
+        "created_timestamp": datetime.now(),
+    }
+    with DandiRegisteredDandiset.connection.transaction:
+        if is_default:
+            _clear_default(user_id, instance)
+        DandiRegisteredDandiset.insert1(row, replace=True)
 
 
 def remove_user_dandiset(user_id: str, dandiset_id: str) -> None:
@@ -512,25 +547,23 @@ def remove_user_dandiset(user_id: str, dandiset_id: str) -> None:
     ).delete_quick()
 
 
-def set_default_dandiset(user_id: str, dandiset_id: str) -> None:
+def set_default_dandiset(
+    user_id: str, dandiset_id: str, server: DandiServer | None = None
+) -> None:
     """
-    Mark *dandiset_id* as the default for *user_id*, clearing any prior default.
+    Mark *dandiset_id* as the default for *user_id* on *server*.
 
     Args:
         user_id: User identifier.
         dandiset_id: Dandiset ID to set as default.
+        server: DANDI server; the configured server by default.
     """
-    # Clear existing default
-    existing = (DandiRegisteredDandiset & {"user_id": user_id, "is_default": 1}).fetch(
-        as_dict=True
-    )
-    for row in existing:
-        DandiRegisteredDandiset.update1({**row, "is_default": 0})
-    # Set new default
-    target = (
-        DandiRegisteredDandiset & {"user_id": user_id, "dandiset_id": dandiset_id}
-    ).fetch1()
-    DandiRegisteredDandiset.update1({**target, "is_default": 1})
+    instance = _on(server)
+    key = {"user_id": user_id, "dandiset_id": dandiset_id, "dandi_instance": instance}
+    with DandiRegisteredDandiset.connection.transaction:
+        target = (DandiRegisteredDandiset & key).fetch1("KEY")
+        _clear_default(user_id, instance)
+        DandiRegisteredDandiset.update1({**target, "is_default": 1})
 
 
 # ---------------------------------------------------------------------------
@@ -551,31 +584,28 @@ def set_dandi_credentials(
         api_key: Plaintext DANDI API key.
         dandiset_id: Optional dandiset ID to register as default.
     """
+    server = dandi_server()
     if api_key:
-        save_dandi_api_key(user_id, api_key)
+        save_dandi_api_key(user_id, api_key, server=server)
     if dandiset_id:
-        add_user_dandiset(user_id, dandiset_id, is_default=True)
+        add_user_dandiset(user_id, dandiset_id, is_default=True, server=server)
 
 
 def get_dandi_credentials(user_id: str) -> tuple[str | None, str | None]:
     """
-    Return (plaintext_api_key, default_dandiset_id) for *user_id*.
+    Return (plaintext_api_key, default_dandiset_id) for *user_id* on the
+    configured server.
 
     Returns (None, None) when no credentials are configured.
     """
+    server = dandi_server()
     try:
-        record = (DandiCredentials & {"user_id": user_id}).fetch1()
-        api_key = decrypt_api_key(record.get("dandi_api_key"))
+        api_key = get_dandi_api_key(user_id, server)
     except Exception:
         api_key = None
 
-    dandisets = list_user_dandisets(user_id)
-    default_ds = next(
-        (d["dandiset_id"] for d in dandisets if d.get("is_default")), None
-    )
-    if default_ds is None and dandisets:
-        default_ds = dandisets[0]["dandiset_id"]
-
+    dandisets = list_user_dandisets(user_id, server)
+    default_ds = dandisets[0]["dandiset_id"] if dandisets else None
     return api_key, default_ds
 
 

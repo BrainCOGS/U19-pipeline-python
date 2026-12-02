@@ -6,7 +6,7 @@ Encodes the valid state transitions from data-model.md:
     QUEUED          → DATA_VALIDATION
     DATA_VALIDATION → PROCESSING | FAILED
     PROCESSING      → VALIDATION | FAILED
-    VALIDATION      → COMPLETED | UPLOAD | FAILED
+    VALIDATION      → UPLOAD    | FAILED   (review; the owner requests the upload)
     UPLOAD          → UPLOADED  | FAILED
     UPLOADED        → COMPLETED
 
@@ -38,7 +38,8 @@ ALLOWED_TRANSITIONS: dict[Status, set[Status]] = {
     Status.QUEUED: {Status.DATA_VALIDATION},
     Status.DATA_VALIDATION: {Status.PROCESSING, Status.FAILED},
     Status.PROCESSING: {Status.VALIDATION, Status.FAILED},
-    Status.VALIDATION: {Status.COMPLETED, Status.UPLOAD, Status.FAILED},
+    # VALIDATION is the review state; only the owner's upload request leaves it.
+    Status.VALIDATION: {Status.UPLOAD, Status.FAILED},
     Status.UPLOAD: {Status.UPLOADED, Status.FAILED},
     Status.UPLOADED: {Status.COMPLETED},
     # Terminal states — explicitly present with empty sets so they are not

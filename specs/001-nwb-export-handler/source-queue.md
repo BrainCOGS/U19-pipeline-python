@@ -55,8 +55,29 @@ selected ScanImage TIFF or the TIFFs at the top level of the folder, preferring
 with synchronized raw AP and available LF data. The worker checks input size
 against available space and publishes the file after the converter completes.
 Existing queue clients can continue submitting session-based jobs. The source
-picker schedules local NWB outputs. DANDI settings and processed-job selection
-remain in the legacy workflow.
+picker schedules local NWB outputs.
+
+## DANDI upload
+
+A validated job stops at status 3 (VALIDATION, shown as "Ready for review")
+with its file on disk. On the NWB Export Jobs page the owner saves a DANDI API
+key and registers dandisets they own in DANDI settings, then uses "Upload to
+DANDI" on the job. That records `NwbExportJobDandi` (dandiset, server,
+`upload_status=0`) and moves the job to UPLOAD in one transaction. The worker
+uploads into the dandiset's draft, then moves the job to UPLOADED and COMPLETED.
+Creating dandisets, embargo, metadata and publishing stay on the DANDI website.
+
+The `dandi_instance` row in `lab.FeatureFlag` picks the DANDI server for the
+whole database: `production` or `sandbox`, with the sandbox used when the row
+is missing. Users never choose it. Keys, registered dandisets and upload
+requests record the server they belong to, and rows for another server are
+ignored, so a sandbox key or dandiset ID is never sent to production. The
+website encrypts keys with the same `NWB_DANDI_KEY_HEX` master key as the
+worker, so both containers need that variable.
+
+Run `scripts/upgrade_nwb_source_queue.py` to add the server columns to an
+existing schema. Keys saved before the upgrade have no server and must be saved
+again.
 
 Manual sources are available to signed-in lab users under the shared Data root.
 The root check is a filesystem boundary. DataJoint ownership checks apply to

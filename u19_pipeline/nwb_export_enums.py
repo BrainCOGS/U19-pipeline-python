@@ -30,13 +30,14 @@ class NwbExportStatusEnum(IntEnum):
     """Converting data from native formats to NWB 2.0."""
 
     VALIDATION = 3
-    """Validating generated NWB file (NWB Inspector, HDF5, metadata checks)."""
+    """NWB file passed validation and is ready for review. The worker leaves the
+    job here until its owner requests a DANDI upload, which moves it to UPLOAD."""
 
     UPLOAD = 4
-    """Uploading NWB file to DANDI (optional stage, skipped if credentials incomplete)."""
+    """Uploading the reviewed NWB file to the dandiset its owner chose."""
 
     UPLOADED = 5
-    """NWB file uploaded to DANDI; asset ID persisted — transitions to COMPLETED."""
+    """NWB file uploaded to the dandiset's draft — transitions to COMPLETED."""
 
     COMPLETED = 6
     """Export successful and complete (terminal state)."""

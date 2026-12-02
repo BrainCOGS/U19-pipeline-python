@@ -7,7 +7,7 @@ Allowed transitions (from data-model.md):
     QUEUED          → DATA_VALIDATION
     DATA_VALIDATION → PROCESSING | FAILED
     PROCESSING      → VALIDATION | FAILED
-    VALIDATION      → COMPLETED | UPLOAD | FAILED
+    VALIDATION      → UPLOAD | FAILED
     UPLOAD          → UPLOADED  | FAILED
     UPLOADED        → COMPLETED
 
@@ -70,11 +70,11 @@ class TestAllowedTransitions:
         assert self.is_valid(self.S.PROCESSING, self.S.FAILED)
 
     def test_validation_to_completed(self):
-        """Direct VALIDATION → COMPLETED when DANDI credentials absent."""
-        assert self.is_valid(self.S.VALIDATION, self.S.COMPLETED)
+        """A validated job waits for review; it never completes without an upload."""
+        assert not self.is_valid(self.S.VALIDATION, self.S.COMPLETED)
 
     def test_validation_to_upload(self):
-        """VALIDATION → UPLOAD when DANDI credentials present."""
+        """VALIDATION → UPLOAD when the owner requests an upload."""
         assert self.is_valid(self.S.VALIDATION, self.S.UPLOAD)
 
     def test_validation_to_failed(self):
@@ -168,7 +168,6 @@ class TestAllowedTransitionsCoverage:
             (S.DATA_VALIDATION, S.FAILED),
             (S.PROCESSING, S.VALIDATION),
             (S.PROCESSING, S.FAILED),
-            (S.VALIDATION, S.COMPLETED),
             (S.VALIDATION, S.UPLOAD),
             (S.VALIDATION, S.FAILED),
             (S.UPLOAD, S.UPLOADED),

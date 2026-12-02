@@ -155,7 +155,10 @@ class NwbExportHandler:
     def _process_active_jobs():
         completed = int(NwbExportStatusEnum.COMPLETED)
         failed = int(NwbExportStatusEnum.FAILED)
-        active_jobs = nwb_production.active_jobs().fetch(as_dict=True)
+        # Validated jobs wait for their owner to review the file and request
+        # an upload; the website moves them to UPLOAD.
+        review = {"status_id": int(NwbExportStatusEnum.VALIDATION)}
+        active_jobs = (nwb_production.active_jobs() - review).fetch(as_dict=True)
 
         print(f"Processing {len(active_jobs)} active NWB export jobs...")
 
@@ -183,14 +186,10 @@ class NwbExportHandler:
                         int(NwbExportStatusEnum.VALIDATION) if success else failed
                     )
 
-                elif current_status in (
-                    int(NwbExportStatusEnum.VALIDATION),
-                    int(NwbExportStatusEnum.UPLOAD),
-                ):
-                    # process_upload returns the next status (UPLOAD or COMPLETED)
+                elif current_status == int(NwbExportStatusEnum.UPLOAD):
                     success, error_info = NwbExportHandler.process_upload(job)
                     next_status = (
-                        error_info.pop("_next_status", completed) if success else failed
+                        int(NwbExportStatusEnum.UPLOADED) if success else failed
                     )
 
                 elif current_status == int(NwbExportStatusEnum.UPLOADED):
@@ -587,16 +586,12 @@ class NwbExportHandler:
     @staticmethod
     def process_upload(job: dict) -> tuple[bool, dict]:
         """
-        Optional DANDI upload stage.
+        Upload a reviewed NWB file to the dandiset its owner chose.
 
-        If the job has no NwbExportJobDandi row, no upload was requested and the
-        job transitions straight to COMPLETED. If a dandiset was selected, upload
-        the NWB file to DANDI and record the upload status; on success transition
-        to COMPLETED, on failure mark FAILED with an actionable error (a requested
-        upload is never silently skipped).
-
-        The status to advance to on success is returned via the ``_next_status``
-        key of ``error_info`` (the dispatch loop pops it).
+        The website moves a job from VALIDATION (ready for review) to UPLOAD
+        only after recording the chosen dandiset in NwbExportJobDandi. The
+        upload uses the owner's API key for the configured DANDI server and goes
+        into the dandiset's draft; publishing stays on the DANDI website.
 
         Args:
             job: Job record dictionary
@@ -605,64 +600,60 @@ class NwbExportHandler:
             Tuple of (success, error_info)
         """
         error_info = {"error_message": None, "error_exception": None}
-        completed = int(NwbExportStatusEnum.COMPLETED)
-
+        job_pk = {"nwb_job_id": job["nwb_job_id"]}
         try:
-            job_pk = {"nwb_job_id": job["nwb_job_id"]}
-
-            dandi_rows = (nwb_production.NwbExportJobDandi & job_pk).fetch(as_dict=True)
-            if not dandi_rows:
-                # No DANDI upload requested for this job -> finalize.
-                print(
-                    f"No DANDI upload requested for job {job['nwb_job_id']}; finalizing."
-                )
-                error_info["_next_status"] = completed
-                return True, error_info
-
-            dandiset_id = dandi_rows[0]["dandiset_id"]
-            user_id = job["user_id"]
-
-            from u19_pipeline.nwb_production import (
-                can_upload_to_dandi,
-                get_dandi_credentials,
-            )
-
-            if not can_upload_to_dandi(user_id):
+            server = nwb_production.dandi_server()
+            requested = (nwb_production.NwbExportJobDandi & job_pk).fetch(as_dict=True)
+            if not requested:
+                raise RuntimeError("No DANDI dandiset was chosen for this job.")
+            dandiset_id = requested[0]["dandiset_id"]
+            if requested[0]["dandi_instance"] != server.name:
                 raise RuntimeError(
-                    f"DANDI upload requested (dandiset {dandiset_id}) but user "
-                    f"'{user_id}' has no usable DANDI credentials configured."
+                    f"The upload was requested for the {requested[0]['dandi_instance']} "
+                    f"DANDI server, but this database uploads to {server.name}."
                 )
-
-            api_key, _default_dandiset = get_dandi_credentials(user_id)
+            api_key = nwb_production.get_dandi_api_key(job["user_id"], server)
             if not api_key:
                 raise RuntimeError(
-                    f"DANDI upload requested but no API key available for user '{user_id}'."
+                    f"No {server.label} API key is saved for {job['user_id']}. "
+                    "Save one in DANDI settings on the NWB Export Jobs page."
                 )
+            output_path = (
+                _job_output(job)
+                if _source_request(job) is not None
+                else Path(job["output_filepath"])
+            )
 
             from u19_pipeline.nwb_export.dandi.upload_client import DandiUploadClient
 
-            output_path = job["output_filepath"]
             print(
-                f"Uploading job {job['nwb_job_id']} to DANDI dandiset {dandiset_id}..."
+                f"Uploading job {job['nwb_job_id']} to {server.name} dandiset {dandiset_id}..."
             )
-            client = DandiUploadClient(api_key=api_key, dandiset_id=dandiset_id)
-            client.upload(output_path)
+            DandiUploadClient(
+                api_key=api_key, dandiset_id=dandiset_id, sandbox=server.sandbox
+            ).upload(output_path)
 
-            # Record upload success. The neuroconv upload returns organised file
-            # paths, not a DANDI asset id; leave dandi_asset_id NULL until a real
-            # asset-id lookup is wired (TODO).
+            # The neuroconv upload returns organised file paths, not a DANDI
+            # asset id, so dandi_asset_id stays NULL.
             nwb_production.NwbExportJobDandi.update1(
-                {**job_pk, "upload_status": 1, "upload_timestamp": datetime.now()}
+                {
+                    **job_pk,
+                    "upload_status": 1,
+                    "upload_timestamp": datetime.now(),
+                    "upload_error_message": None,
+                }
             )
-
             print(f"DANDI upload complete for job {job['nwb_job_id']}")
-            error_info["_next_status"] = completed
             return True, error_info
 
         except Exception as e:
             error_info["error_message"] = str(e)[:255]
             error_info["error_exception"] = traceback.format_exc()[:4095]
             print(f"DANDI upload failed for job {job['nwb_job_id']}: {e}")
+            if nwb_production.NwbExportJobDandi & job_pk:
+                nwb_production.NwbExportJobDandi.update1(
+                    {**job_pk, "upload_error_message": str(e)[:512]}
+                )
             return False, error_info
 
     @staticmethod

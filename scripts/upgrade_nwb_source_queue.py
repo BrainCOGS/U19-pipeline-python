@@ -1,4 +1,4 @@
-"""Upgrade the existing NWB queue in place. Run with the NWB worker stopped."""
+"""Upgrade the existing NWB queue and DANDI tables in place. Run with the NWB worker stopped."""
 
 import argparse
 import re
@@ -8,6 +8,22 @@ import datajoint as dj
 
 
 SESSION_FIELDS = ("subject_fullname", "session_date", "session_number")
+# Columns that tie DANDI keys, dandisets and uploads to one DANDI server.
+DANDI_COLUMNS = {
+    "dandi_credentials": (
+        "dandi_instance=null: varchar(16)  # DANDI server the key is for ('production' or 'sandbox')",
+        "dandi_username=null: varchar(255)  # DANDI account the key belongs to",
+    ),
+    "dandi_registered_dandiset": (
+        "dandi_instance=null: varchar(16)  # DANDI server the dandiset is on",
+    ),
+    "nwb_export_job_dandi": (
+        "dandi_instance=null: varchar(16)  # DANDI server the upload goes to",
+    ),
+}
+REVIEW_DESCRIPTION = (
+    "NWB file validated; ready for the user to review and upload to DANDI"
+)
 
 
 class QueueTable(dj.FreeTable):
@@ -54,7 +70,8 @@ def _legacy_constraint_changes(table):
     return changes
 
 
-def _alter_columns(table, *, apply):
+def _context(table) -> dict:
+    """Classes for the schema's tables, so describe() can name foreign keys."""
     schema = dj.Schema(
         table.database,
         connection=table.connection,
@@ -63,6 +80,11 @@ def _alter_columns(table, *, apply):
     )
     context = {}
     schema.spawn_missing_classes(context)
+    return context
+
+
+def _alter_columns(table, *, apply):
+    context = _context(table)
     lines = []
     for line in table.describe(context=context).splitlines():
         attribute, separator, declaration = line.partition(":")
@@ -88,6 +110,40 @@ def _alter_columns(table, *, apply):
 def upgrade(conn, schema_name: str, *, apply: bool) -> None:
     if re.fullmatch(r"[a-zA-Z0-9_]+", schema_name) is None:
         raise ValueError("Provide an existing NWB schema name.")
+    _upgrade_job_table(conn, schema_name, apply=apply)
+    _upgrade_dandi_tables(conn, schema_name, apply=apply)
+
+
+def _upgrade_dandi_tables(conn, schema_name: str, *, apply: bool) -> None:
+    for table_name, columns in DANDI_COLUMNS.items():
+        table = QueueTable(conn, f"`{schema_name}`.`{table_name}`")
+        if not table.is_declared:
+            print(f"{table.full_table_name} does not exist; skipping.")
+            continue
+        missing = [c for c in columns if c.split("=")[0].strip() not in table.heading]
+        if not missing:
+            print(f"{table.full_table_name} is already up to date.")
+            continue
+        context = _context(table)
+        table.definition = "\n".join([table.describe(context=context), *missing])
+        print(
+            f"DataJoint column definition for {table.full_table_name}:\n{table.definition}"
+        )
+        if apply:
+            table.alter(prompt=False, context=context)
+
+    statuses = QueueTable(conn, f"`{schema_name}`.`#nwb_export_status`")
+    review = {"status_id": 3}
+    current = (
+        (statuses & review).fetch("status_description") if statuses.is_declared else []
+    )
+    if len(current) and current[0] != REVIEW_DESCRIPTION:
+        print(f"Status 3 description becomes: {REVIEW_DESCRIPTION}")
+        if apply:
+            statuses.update1({**review, "status_description": REVIEW_DESCRIPTION})
+
+
+def _upgrade_job_table(conn, schema_name: str, *, apply: bool) -> None:
     full_name = f"`{schema_name}`.`nwb_export_job`"
     table = QueueTable(conn, full_name)
     if not table.is_declared:
