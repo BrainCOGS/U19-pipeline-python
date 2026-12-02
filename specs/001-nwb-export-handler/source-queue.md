@@ -19,12 +19,19 @@ exports. The GUI shows the signed-in user's recent jobs, output paths and errors
    Repeat with `--apply` to make the change. It preserves job IDs, session values,
    modality rows, history and validation records, removes the session foreign
    key, and adds the nullable `source_request` column. If the preview
-   `request_id` column exists, the upgrade removes it and its index. For a fresh schema, import
-   `u19_pipeline.nwb_production` to create the tables instead.
+   `request_id` column exists, the upgrade removes it and its index. DataJoint
+   0.14 handles column changes through `Table.alter()`. The upgrade uses SQL
+   only to remove the legacy session foreign key and indexed preview column,
+   which `Table.alter()` cannot change. For a fresh schema, import
+   `u19_pipeline.nwb_production` to create the tables.
 
 2. Start the updated worker with `uv run --python 3.13 --extra nwb python -m
    u19_pipeline.automatic_job.cronjob_nwb_export_enhanced`. It must be able to
    read `/mnt/cup/braininit/Data` and write its `Processed/NWB` subdirectory.
+   The worker uses the schema's DataJoint jobs table to reserve one queue pass
+   at a time. If a worker terminates without releasing its reservation, check
+   the reservation's host and PID and confirm that worker has stopped before
+   clearing it with `nwb_production.schema.jobs.complete("nwb_export_job", {})`.
 3. Deploy the scheduler with the same DataJoint database and a read-only mount.
    Deploy the updated worker before accepting source selections. Older workers may not understand the updated source snapshot.
 

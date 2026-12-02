@@ -53,12 +53,9 @@ class NwbExportHandler:
         Called repeatedly by cronjob. Processes all jobs not in terminal state.
         """
         try:
-            # Get active jobs (not COMPLETED or FAILED)
-            active_jobs = (
-                (
-                    nwb_production.NwbExportJob
-                    & "status_id >= 0 AND status_id < 5"  # Exclude COMPLETED(5) and FAILED(-1)
-                ).fetch(as_dict=True)
+            active_statuses = nwb_production.NwbExportStatus & {"is_terminal": False}
+            active_jobs = (nwb_production.NwbExportJob & active_statuses.proj()).fetch(
+                as_dict=True
             )
 
             if active_jobs:

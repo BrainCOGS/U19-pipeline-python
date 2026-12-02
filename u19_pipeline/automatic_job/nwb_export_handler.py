@@ -9,9 +9,7 @@ import ast
 import json
 import time
 import traceback
-from contextlib import closing
 from datetime import datetime
-from hashlib import sha256
 from pathlib import Path
 
 import u19_pipeline.automatic_job.params_config as config
@@ -134,31 +132,25 @@ class NwbExportHandler:
         This function is called repeatedly by the cronjob to process all active
         NWB export jobs through their pipeline stages.
         """
-        table = nwb_production.NwbExportJob()
-        conn = table.connection
-        lock_name = "nwb:" + sha256(table.full_table_name.encode()).hexdigest()[:60]
-        with closing(
-            conn.query("SELECT GET_LOCK(%s, 0)", args=(lock_name,), reconnect=False)
-        ) as cursor:
-            if cursor.fetchone()[0] != 1:
-                return
+        jobs = nwb_production.schema.jobs
+        table_name = nwb_production.NwbExportJob.table_name
+        # One reservation covers the whole queue pass, including the conversion.
+        key = {}
+        if not jobs.reserve(table_name, key):
+            return
         try:
             NwbExportHandler._process_active_jobs()
         finally:
-            conn.query(
-                "SELECT RELEASE_LOCK(%s)", args=(lock_name,), reconnect=False
-            ).close()
+            jobs.complete(table_name, key)
 
     @staticmethod
     def _process_active_jobs():
-        # Active jobs = non-terminal: status in [QUEUED .. UPLOADED], i.e.
-        # status_id >= 0 AND status_id < COMPLETED(6) AND status_id != FAILED(-1).
         completed = int(NwbExportStatusEnum.COMPLETED)
         failed = int(NwbExportStatusEnum.FAILED)
-        restriction = (
-            f"status_id >= 0 AND status_id < {completed} AND status_id != {failed}"
+        active_statuses = nwb_production.NwbExportStatus & {"is_terminal": False}
+        active_jobs = (nwb_production.NwbExportJob & active_statuses.proj()).fetch(
+            as_dict=True
         )
-        active_jobs = (nwb_production.NwbExportJob & restriction).fetch(as_dict=True)
 
         print(f"Processing {len(active_jobs)} active NWB export jobs...")
 

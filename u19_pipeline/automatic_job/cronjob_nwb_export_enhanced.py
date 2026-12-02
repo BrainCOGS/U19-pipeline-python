@@ -71,12 +71,8 @@ class NwbExportCronjob:
     def get_active_job_count(self) -> int:
         """Return number of jobs currently being processed."""
         try:
-            # Count jobs not in terminal state
-            active_jobs = (
-                nwb_production.NwbExportJob
-                & "status_id >= 0 AND status_id < 5"  # QUEUED to UPLOAD
-            ).fetch(limit=1000)
-            return len(active_jobs)
+            active_statuses = nwb_production.NwbExportStatus & {"is_terminal": False}
+            return len(nwb_production.NwbExportJob & active_statuses.proj())
         except Exception:
             return 0
 

@@ -16,24 +16,19 @@ dj.config["database.port"] = _conf["database.port"]
 dj.config["custom"] = _conf["custom"]
 
 s = _conf["custom"]["database.prefix"] + "nwb_production"
-conn = dj.conn(reset=True)
+dj.conn(reset=True)
 print(f"Connected as: {dj.config['database.user']}")
 print(f"Schema:       {s}\n")
 
-# acquisition must be imported first so the `-> acquisition.Session` FK resolves
-from u19_pipeline import acquisition
-
-print("acquisition module loaded")
-
-print("Importing nwb_production (DataJoint will CREATE all tables)...")
+print("Declaring NWB production tables with DataJoint...")
 from u19_pipeline import nwb_production
 
 print("✓ Done\n")
 
 print("=== Tables now in schema ===")
-for r in conn.query(f"SHOW TABLES IN `{s}`"):
-    print(f"  {r[0]}")
+for table_name in nwb_production.schema.list_tables():
+    print(f"  {table_name}")
 
 print("\n=== #nwb_export_status ===")
-for r in conn.query(f"SELECT * FROM `{s}`.`#nwb_export_status` ORDER BY status_id"):
+for r in nwb_production.NwbExportStatus.fetch(as_dict=True, order_by="status_id"):
     print(" ", r)
