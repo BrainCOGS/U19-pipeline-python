@@ -183,14 +183,11 @@ class NwbExportHandler:
                         int(NwbExportStatusEnum.VALIDATION) if success else failed
                     )
 
-                elif current_status == int(NwbExportStatusEnum.VALIDATION):
-                    success, error_info = NwbExportHandler.process_upload(job)
+                elif current_status in (
+                    int(NwbExportStatusEnum.VALIDATION),
+                    int(NwbExportStatusEnum.UPLOAD),
+                ):
                     # process_upload returns the next status (UPLOAD or COMPLETED)
-                    next_status = (
-                        error_info.pop("_next_status", completed) if success else failed
-                    )
-
-                elif current_status == int(NwbExportStatusEnum.UPLOAD):
                     success, error_info = NwbExportHandler.process_upload(job)
                     next_status = (
                         error_info.pop("_next_status", completed) if success else failed
@@ -455,8 +452,6 @@ class NwbExportHandler:
         Returns:
             Tuple of (success, error_info)
         """
-        import json
-
         error_info = {"error_message": None, "error_exception": None}
 
         try:
@@ -556,7 +551,7 @@ class NwbExportHandler:
                 "validation_passed": validation_passed,
                 "validation_report_json": report_json,
                 "file_size_gb": file_size_gb,
-                "nwb_inspector_passed": inspector_passed if inspector_ran else True,
+                "nwb_inspector_passed": inspector_passed,
                 "hdf5_integrity_passed": hdf5_ok,
                 "metadata_complete_passed": hdf5_ok,
                 "validation_warnings_count": warnings_count,

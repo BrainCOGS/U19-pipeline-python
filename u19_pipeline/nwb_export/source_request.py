@@ -33,19 +33,19 @@ def _under_root(value: str | Path, root: Path) -> Path:
 
 
 def _check_recording_tree(folder: Path, root: Path) -> None:
-    def raise_walk_error(exc):
-        raise exc
-
-    for directory, dirs, files in os.walk(folder, onerror=raise_walk_error):
-        for name in dirs:
-            if (Path(directory) / name).is_symlink():
-                raise ValueError(
-                    "Recording folders cannot contain linked subdirectories."
-                )
-        for name in files:
-            path = Path(directory) / name
-            if path.is_symlink():
-                _under_root(path, root)
+    # scandir reports symlinks from the directory listing, so only links cost a stat.
+    pending = [folder]
+    while pending:
+        with os.scandir(pending.pop()) as entries:
+            for entry in entries:
+                if entry.is_symlink():
+                    if entry.is_dir():
+                        raise ValueError(
+                            "Recording folders cannot contain linked subdirectories."
+                        )
+                    _under_root(entry.path, root)
+                elif entry.is_dir(follow_symlinks=False):
+                    pending.append(entry.path)
 
 
 def resolve_sources(request: dict, *, root: Path = DATA_ROOT) -> Sources:
@@ -75,18 +75,22 @@ def resolve_sources(request: dict, *, root: Path = DATA_ROOT) -> Sources:
         return Sources(behavior, modality, recording, [])
 
     if recording.is_file():
-        candidates = [recording]
+        tiffs = [recording] if recording.suffix.lower() in TIFF_SUFFIXES else []
     else:
         original = recording / "originalStacks"
         folder = original if original.is_dir() else recording
-        candidates = list(folder.iterdir())
-    tiffs = sorted(
-        {
-            _under_root(path, root)
-            for path in candidates
-            if path.is_file() and path.suffix.lower() in TIFF_SUFFIXES
-        }
-    )
+        # The folder is resolved and its tree checked, so only links need resolving.
+        with os.scandir(folder) as entries:
+            tiffs = sorted(
+                {
+                    _under_root(entry.path, root)
+                    if entry.is_symlink()
+                    else Path(entry.path)
+                    for entry in entries
+                    if entry.is_file()
+                    and Path(entry.name).suffix.lower() in TIFF_SUFFIXES
+                }
+            )
     if not tiffs:
         raise ValueError("The selected imaging source contains no ScanImage TIFFs.")
     return Sources(behavior, modality, recording, tiffs)
