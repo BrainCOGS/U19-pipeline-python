@@ -16,6 +16,13 @@ import u19_pipeline.automatic_job.params_config as config
 import u19_pipeline.utils.slack_utils as slack_utils
 from u19_pipeline import acquisition, nwb_production
 from u19_pipeline.nwb_export.conversion import with_imaging_modality
+from u19_pipeline.nwb_export.reservation import reserve_queue_pass
+from u19_pipeline.nwb_export.source_request import (
+    convert_sources,
+    job_output,
+    resolve_sources,
+    session_matches,
+)
 from u19_pipeline.nwb_export_enums import NwbExportStatusEnum
 from u19_pipeline.nwb_production_utils import (
     recording_ids_for_session,
@@ -23,6 +30,10 @@ from u19_pipeline.nwb_production_utils import (
     validate_ephys_data_exists,
     validate_imaging_data_exists,
 )
+
+
+def _job_output(job: dict) -> Path:
+    return job_output(job, queue_schema=nwb_production.NwbExportJob.database)
 
 
 def _parse_number_list(raw) -> list:
@@ -93,10 +104,7 @@ def _validate_registered_source(job: dict, request: dict) -> dict | None:
 
     if any(value is None for value in key.values()):
         raise ValueError("The registered session key is incomplete.")
-    if request.get("session") != {
-        field: str(value) if field == "session_date" else value
-        for field, value in key.items()
-    }:
+    if not session_matches(request.get("session"), key):
         raise ValueError(
             "The registered session key does not match the source snapshot."
         )
@@ -136,7 +144,7 @@ class NwbExportHandler:
         table_name = nwb_production.NwbExportJob.table_name
         # One reservation covers the whole queue pass, including the conversion.
         key = {}
-        if not jobs.reserve(table_name, key):
+        if not reserve_queue_pass(jobs, table_name, key):
             return
         try:
             NwbExportHandler._process_active_jobs()
@@ -147,10 +155,7 @@ class NwbExportHandler:
     def _process_active_jobs():
         completed = int(NwbExportStatusEnum.COMPLETED)
         failed = int(NwbExportStatusEnum.FAILED)
-        active_statuses = nwb_production.NwbExportStatus & {"is_terminal": False}
-        active_jobs = (nwb_production.NwbExportJob & active_statuses.proj()).fetch(
-            as_dict=True
-        )
+        active_jobs = nwb_production.active_jobs().fetch(as_dict=True)
 
         print(f"Processing {len(active_jobs)} active NWB export jobs...")
 
@@ -274,12 +279,7 @@ class NwbExportHandler:
 
             request = _source_request(job)
             if request is not None:
-                from u19_pipeline.nwb_export.source_request import (
-                    job_output,
-                    resolve_sources,
-                )
-
-                job_output(job, queue_schema=nwb_production.NwbExportJob.database)
+                _job_output(job)
                 resolve_sources(request)
                 _validate_registered_source(job, request)
                 return True, error_info
@@ -387,17 +387,12 @@ class NwbExportHandler:
                     converter_metadata,
                     query_metadata,
                 )
-                from u19_pipeline.nwb_export.source_request import (
-                    convert_sources,
-                    job_output,
-                    resolve_sources,
-                )
 
                 paths = resolve_sources(request)
                 key = _validate_registered_source(job, request)
                 size_gb = convert_sources(
                     paths,
-                    job_output(job, queue_schema=nwb_production.NwbExportJob.database),
+                    _job_output(job),
                     metadata=converter_metadata(query_metadata(key)) if key else {},
                     session_date=key["session_date"] if key else None,
                 )
@@ -470,11 +465,7 @@ class NwbExportHandler:
             output_path = Path(job["output_filepath"])
             source_job = _source_request(job) is not None
             if source_job:
-                from u19_pipeline.nwb_export.source_request import job_output
-
-                output_path = job_output(
-                    job, queue_schema=nwb_production.NwbExportJob.database
-                )
+                output_path = _job_output(job)
             if not output_path.exists():
                 raise FileNotFoundError(f"NWB file not found: {output_path}")
 
@@ -695,21 +686,10 @@ class NwbExportHandler:
         print(
             f"Updating job {job_key['nwb_job_id']}: status {old_status} -> {new_status}"
         )
-
-        now = datetime.now()
-        update = {**job_key, "status_id": new_status}
-        if NwbExportStatusEnum(new_status).is_terminal:
-            update["completion_timestamp"] = now
-
-        log_entry = {
-            **job_key,
-            "status_old": old_status,
-            "status_new": new_status,
-            "status_timestamp": now,
-            "error_message": error_info.get("error_message"),
-            "error_exception": error_info.get("error_exception"),
-        }
-        table = nwb_production.NwbExportJob
-        with table.connection.transaction:
-            table.update1(update)
-            nwb_production.NwbExportLogStatus.insert1(log_entry)
+        nwb_production.update_job_status(
+            job_key,
+            NwbExportStatusEnum(new_status),
+            error_message=error_info.get("error_message"),
+            error_exception=error_info.get("error_exception"),
+            old_status=old_status,
+        )

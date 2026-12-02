@@ -92,6 +92,20 @@ def resolve_sources(request: dict, *, root: Path = DATA_ROOT) -> Sources:
     return Sources(behavior, modality, recording, tiffs)
 
 
+def session_matches(snapshot: object, key: dict) -> bool:
+    """Whether a snapshot's session equals the job's session key.
+
+    The scheduler stores the snapshot through ``json.dumps(..., default=str)``,
+    so dates, and numpy integers from DataJoint fetches, arrive as strings.
+    Comparing both sides as text keeps those snapshots valid.
+    """
+    if not isinstance(snapshot, dict):
+        return False
+    return {field: str(value) for field, value in snapshot.items()} == {
+        field: str(value) for field, value in key.items()
+    }
+
+
 def job_output(job: dict, *, queue_schema: str, root: Path = DATA_ROOT) -> Path:
     job_id = job.get("nwb_job_id")
     if type(job_id) is not int or job_id <= 0:

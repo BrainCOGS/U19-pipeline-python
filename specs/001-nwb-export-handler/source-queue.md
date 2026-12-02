@@ -29,9 +29,11 @@ exports. The GUI shows the signed-in user's recent jobs, output paths and errors
    u19_pipeline.automatic_job.cronjob_nwb_export_enhanced`. It must be able to
    read `/mnt/cup/braininit/Data` and write its `Processed/NWB` subdirectory.
    The worker uses the schema's DataJoint jobs table to reserve one queue pass
-   at a time. If a worker terminates without releasing its reservation, check
-   the reservation's host and PID and confirm that worker has stopped before
-   clearing it with `nwb_production.schema.jobs.complete("nwb_export_job", {})`.
+   at a time. If a worker is killed without releasing its reservation, the
+   next pass clears it once the reservation's database connection has closed
+   (and, on the same host, its PID has exited). Reservations made by another
+   database account are not cleared automatically; confirm that worker has
+   stopped, then run `nwb_production.schema.jobs.complete("nwb_export_job", {})`.
 3. Deploy the scheduler with the same DataJoint database and a read-only mount.
    Deploy the updated worker before accepting source selections. Older workers may not understand the updated source snapshot.
 

@@ -326,42 +326,45 @@ def update_job_status(
     new_status: NwbExportStatusEnum,
     error_message: str | None = None,
     error_exception: str | None = None,
+    old_status: int | None = None,
 ) -> None:
     """
-    Update job status and log the transition.
+    Update job status and log the transition in one transaction.
 
     Args:
         job_key: Dictionary with nwb_job_id
         new_status: New status (NwbExportStatusEnum value)
         error_message: Optional error message (if status == FAILED)
         error_exception: Optional exception traceback (if status == FAILED)
+        old_status: Status the caller already read; fetched when omitted
 
     Raises:
         KeyError: If job_key does not exist
     """
-    # Get current status
-    old_status = (NwbExportJob & job_key).fetch1("status_id")
-
-    # Update job record
+    now = datetime.now()
     update_dict = {**job_key, "status_id": int(new_status)}
-
-    # Set completion timestamp if transitioning to terminal state
     if new_status.is_terminal:
-        update_dict["completion_timestamp"] = datetime.now()
+        update_dict["completion_timestamp"] = now
 
-    NwbExportJob.update1(update_dict)
+    with NwbExportJob.connection.transaction:
+        if old_status is None:
+            old_status = (NwbExportJob & job_key).fetch1("status_id")
+        NwbExportJob.update1(update_dict)
+        NwbExportLogStatus.insert1(
+            {
+                **job_key,
+                "status_old": old_status,
+                "status_new": int(new_status),
+                "status_timestamp": now,
+                "error_message": error_message,
+                "error_exception": error_exception,
+            }
+        )
 
-    # Log transition
-    log_entry = {
-        **job_key,
-        "status_old": old_status,
-        "status_new": int(new_status),
-        "status_timestamp": datetime.now(),
-        "error_message": error_message,
-        "error_exception": error_exception,
-    }
 
-    NwbExportLogStatus.insert1(log_entry)
+def active_jobs():
+    """Restriction of NwbExportJob to jobs whose status is not terminal."""
+    return NwbExportJob & (NwbExportStatus & {"is_terminal": False}).proj()
 
 
 def get_job_status(job_key: dict[str, Any]) -> tuple[NwbExportStatusEnum, str]:

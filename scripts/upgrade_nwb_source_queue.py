@@ -111,22 +111,20 @@ def upgrade(conn, schema_name: str, *, apply: bool) -> None:
         conn.dependencies.load()
         table = QueueTable(conn, full_name)
 
-    if (
-        "source_request" in table.heading
-        and "request_id" not in table.heading
-        and all(table.heading[field].nullable for field in SESSION_FIELDS)
-    ):
+    if _is_current(table.heading):
         print(f"{full_name} is already up to date.")
         return
     _alter_columns(table, apply=apply)
-    if apply:
-        heading = QueueTable(conn, full_name).heading
-        if (
-            "source_request" not in heading
-            or "request_id" in heading
-            or any(not heading[field].nullable for field in SESSION_FIELDS)
-        ):
-            raise RuntimeError("The DataJoint column migration did not complete.")
+    if apply and not _is_current(QueueTable(conn, full_name).heading):
+        raise RuntimeError("The DataJoint column migration did not complete.")
+
+
+def _is_current(heading) -> bool:
+    return (
+        "source_request" in heading
+        and "request_id" not in heading
+        and all(heading[field].nullable for field in SESSION_FIELDS)
+    )
 
 
 if __name__ == "__main__":
