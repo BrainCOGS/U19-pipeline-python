@@ -229,6 +229,21 @@ class FeatureFlag(dj.Manual):
 
 
 @schema
+class SpikeInterfaceGuiLayout(dj.Manual):
+    definition = """
+    # A user's saved layout for the SpikeInterface GUI page of the scheduling website.
+    # Users without a default row get the website's built-in layout.
+    -> User
+    layout_name          : varchar(64)
+    ---
+    layout_json          : varchar(4096)                # zone name -> list of view names, as in spikeinterface-gui's --layout-file
+    settings_json="{}"   : varchar(8192)                # view name -> {setting: value}, as in spikeinterface-gui's --settings-file
+    is_default=0         : tinyint                      # the layout opened by default; at most one per user, kept by the website
+    layout_updated=CURRENT_TIMESTAMP : timestamp        # when it was last saved
+    """
+
+
+@schema
 class Path(dj.Lookup):
     definition = """
     global_path          : varchar(255)                 # global path name
