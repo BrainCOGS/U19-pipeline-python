@@ -228,6 +228,8 @@ class FeatureFlag(dj.Manual):
     """
 
 
+# DataJoint formats the CREATE TABLE statement with str.format, so a literal
+# brace in a definition must be doubled: "{{}}" declares the default "{}".
 @schema
 class SpikeInterfaceGuiLayout(dj.Manual):
     definition = """
@@ -237,7 +239,7 @@ class SpikeInterfaceGuiLayout(dj.Manual):
     layout_name          : varchar(64)
     ---
     layout_json          : varchar(4096)                # zone name -> list of view names, as in spikeinterface-gui's --layout-file
-    settings_json="{}"   : varchar(8192)                # view name -> {setting: value}, as in spikeinterface-gui's --settings-file
+    settings_json="{{}}" : varchar(8192)                # view name -> settings object, as in spikeinterface-gui's --settings-file
     is_default=0         : tinyint                      # the layout opened by default; at most one per user, kept by the website
     layout_updated=CURRENT_TIMESTAMP : timestamp        # when it was last saved
     """
