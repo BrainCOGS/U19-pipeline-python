@@ -118,6 +118,18 @@ def ephys_tables(ephys_params_rows):
     return element, FakeQuery(ephys_params_rows)
 
 
+@pytest.fixture(autouse=True)
+def fresh_stubs(monkeypatch):
+    """Give each test its own copy of the handler's stubbed modules.
+
+    Undoing a patch made on a ``MagicMock`` deletes the attribute (pytest >= 9.2),
+    so a stub shared between tests would lose it after the first one.
+    """
+    for name, value in list(vars(rph).items()):
+        if isinstance(value, mock.MagicMock):
+            monkeypatch.setattr(rph, name, mock.MagicMock())
+
+
 @pytest.fixture
 def db(monkeypatch):
     """Point the handler at fake tables; returns a function that sets them up."""
