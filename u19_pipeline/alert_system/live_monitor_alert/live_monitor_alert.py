@@ -126,7 +126,7 @@ def main_live_monitor_alert():
             )
         )
 
-    if sessions_reported.shape[0] > 0:
+    if sessions.shape[0] > 0 and sessions_reported.shape[0] > 0:
         sessions = pd.merge(sessions, sessions_reported, how="left", indicator=True)
         sessions = sessions.loc[sessions["_merge"] == "left_only"]
         sessions = sessions.drop(columns="_merge")
