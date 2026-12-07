@@ -1,4 +1,5 @@
 """Report cron failures using the existing dev_notifications webhook."""
+
 import json
 import os
 from pathlib import Path
@@ -23,8 +24,11 @@ def main(job, status, command):
         f":rotating_light: Cron job *{job}* failed on {socket.gethostname()} "
         f"(exit {status}).\nCommand: `{command}`\nSee the cron log for details."
     )
-    request = Request(webhook, data=json.dumps({"text": message}).encode(),
-                      headers={"Content-Type": "application/json"})
+    request = Request(
+        webhook,
+        data=json.dumps({"text": message}).encode(),
+        headers={"Content-Type": "application/json"},
+    )
     with urlopen(request, timeout=15) as response:
         if response.status != 200:
             raise RuntimeError(f"Slack returned HTTP {response.status}")
