@@ -5,6 +5,7 @@ executable on PATH exits non-zero and writes to stderr. The handler's database a
 sorter imports are stubbed, so no database or cluster is needed.
 """
 
+import importlib
 import stat
 import sys
 import types
@@ -47,9 +48,11 @@ def _import_handler():
     loaded_before = set(sys.modules)
     sys.modules.update(stubs)
     try:
-        from u19_pipeline.automatic_job import recording_process_handler
-
-        return recording_process_handler
+        # Go through sys.modules, not the parent package's attribute: another test
+        # may have left a handler imported with different stubs bound on the package.
+        return importlib.import_module(
+            "u19_pipeline.automatic_job.recording_process_handler"
+        )
     finally:
         dj.config["custom"] = saved_custom
         for name in set(sys.modules) - loaded_before:
