@@ -64,7 +64,12 @@ def cleanup(
     errors = 0
     try:
         jobs = store.read()
-        for job in jobs:
+        # An older completion cannot authorize cleanup while a newer copy is
+        # pending or still within its retention period.
+        latest_by_source = {
+            Path(job["source"]): job for job in jobs if job["status"] != "Cancelled"
+        }
+        for job in latest_by_source.values():
             if job["status"] != "Complete":
                 continue
             try:
