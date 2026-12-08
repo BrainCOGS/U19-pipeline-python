@@ -50,7 +50,10 @@ def prod(tmp_path):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     log = tmp_path / "stub.log"
-    _stub(bin_dir / "python", 'echo "python $*" >> "$STUB_LOG"; exit "${PYTHON_STATUS:-0}"')
+    _stub(
+        bin_dir / "python",
+        'echo "python $*" >> "$STUB_LOG"; exit "${PYTHON_STATUS:-0}"',
+    )
     _stub(bin_dir / "git", 'echo "git $*" >> "$STUB_LOG"')
     notifier = tmp_path / "notifier"
     _stub(notifier, 'echo "notify $*" >> "$STUB_LOG"')
@@ -66,10 +69,10 @@ def prod(tmp_path):
 def run_wrapper(wrapper, prod, **env):
     script = wrapper.read_text().replace(PROD_HOME, str(prod.home))
     script, n = re.subn(
-        r'^CRON_FAILURE_HELPER_DIR=.*$',
+        r"^CRON_FAILURE_HELPER_DIR=.*$",
         f'CRON_FAILURE_HELPER_DIR="{HANDLER_DIR}"',
         script,
-        flags=re.M,
+        flags=re.MULTILINE,
     )
     assert n == 1, wrapper
     copy = prod.tmp / wrapper.name
@@ -80,6 +83,7 @@ def run_wrapper(wrapper, prod, **env):
         capture_output=True,
         text=True,
         timeout=30,
+        check=False,
     )
     calls = prod.log.read_text().splitlines() if prod.log.exists() else []
     return result, calls
@@ -169,12 +173,16 @@ def test_python_without_datajoint_falls_back_to_uv(prod):
 def test_webhook_in_environment_needs_no_datajoint(prod):
     _stub(prod.bin / "uv", "exit 0")
     _stub(prod.bin / "python3", "exit 0")
-    assert pick_python(prod, DEV_NOTIFICATIONS_WEBHOOK="https://example.invalid") == ["python3"]
+    assert pick_python(prod, DEV_NOTIFICATIONS_WEBHOOK="https://example.invalid") == [
+        "python3"
+    ]
 
 
 def test_datajoint_pin_matches_pyproject():
     pyproject = (REPO / "pyproject.toml").read_text()
-    pin = re.search(r'CRON_FAILURE_DATAJOINT_PIN="([^"]+)"', HANDLER.read_text()).group(1)
+    pin = re.search(r'CRON_FAILURE_DATAJOINT_PIN="([^"]+)"', HANDLER.read_text()).group(
+        1
+    )
     assert f'"{pin}"' in pyproject
 
 
@@ -189,7 +197,9 @@ def notification(monkeypatch):
     return module
 
 
-@pytest.mark.parametrize("rows", [[("https://hooks.example/one",)], [], [("a",), ("b",)]])
+@pytest.mark.parametrize(
+    "rows", [[("https://hooks.example/one",)], [], [("a",), ("b",)]]
+)
 def test_lookup_webhook_needs_only_datajoint(notification, monkeypatch, rows):
     queries = []
 
