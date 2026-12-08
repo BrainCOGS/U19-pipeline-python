@@ -147,3 +147,18 @@ def test_cleanup_rejects_unsafe_identity_or_paths(copied, change):
     marker.write_text(json.dumps(manifest))
     assert cleanup(store, source_root, destination_root, 0, apply=True) == 1
     assert (Path(job["source"]) / "data.bin").exists()
+
+
+def test_cleanup_waits_for_the_latest_transfer_of_a_requeued_folder(copied):
+    store, job, source_root, destination_root = copied
+    source = Path(job["source"])
+    latest = store.enqueue(source, destination_root, "imaging", 0)
+
+    assert cleanup(store, source_root, destination_root, 0, apply=True) == 0
+    assert source.exists()
+    assert transfer.run_pending(store, lambda *a: None, threading.Event()) == 0
+
+    assert cleanup(store, source_root, destination_root, 0, apply=True) == 0
+    assert not source.exists()
+    assert (Path(latest["destination"]) / "data.bin").exists()
+    assert [entry["status"] for entry in store.read()] == ["Complete", "Local deleted"]

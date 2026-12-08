@@ -140,9 +140,11 @@ Tasks run as the current user with an interactive token. The account must remain
 logged in; a locked desktop is fine. StartWhenAvailable handles missed triggers.
 Logged-out operation requires an IT-configured account/task with network access;
 this installer does not collect passwords. An open GUI holds the runtime lock,
-so updates skip rather than switching beneath it. Close the GUI during the
-maintenance window or use the Update shortcut after closing it. Busy or quiet
-folders wait for a later invocation. No scheduled task is installed by default.
+so updates skip rather than switching beneath it. If the scheduled copy cannot
+take the lock at 23:00, it returns an error and records the missed run in
+`logs/launcher.log`. Close the GUI during the maintenance window, or use Run
+pending to copy queued recordings. Folders still within their quiet period
+wait for a later invocation. No scheduled task is installed by default.
 
 Manual operations:
 

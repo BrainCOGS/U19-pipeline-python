@@ -290,13 +290,21 @@ def test_db_failure_rolls_back_all_rows_and_retains_verified_files(setup):
     assert run(setup) == 0 and len(setup[1].data["recordings"]) == 1
 
 
-def test_copy_only_entry_can_be_explicitly_upgraded_without_deleting_staging(setup):
+@pytest.mark.parametrize("copy_count", [1, 2])
+def test_copy_only_entry_can_be_explicitly_upgraded_without_deleting_staging(
+    setup, copy_count
+):
     source, adapter, machine, preferences, plan, store = setup
-    original = store.enqueue(
-        source, Path(machine["incoming_root"]), "imaging", 0, preferences
-    )
-    assert app.run_pending(store, lambda *a: None, threading.Event()) == 0
-    incoming = Path(original["destination"])
+    copies = []
+    for _ in range(copy_count):
+        copies.append(
+            store.enqueue(
+                source, Path(machine["incoming_root"]), "imaging", 0, preferences
+            )
+        )
+        assert app.run_pending(store, lambda *a: None, threading.Event()) == 0
+    latest = copies[-1]
+    incoming = Path(latest["destination"])
     assert not adapter.data["recordings"]
     upgraded = store.enqueue(
         source,
@@ -306,14 +314,16 @@ def test_copy_only_entry_can_be_explicitly_upgraded_without_deleting_staging(set
         preferences,
         registration_plan=plan,
     )
-    assert upgraded["id"] == original["id"]
-    assert len(store.read()) == 1
+    assert upgraded["id"] == latest["id"]
+    assert len(store.read()) == copy_count
     assert run(setup) == 0
     assert (incoming / "scan.tif").read_bytes() == (
         Path(plan["destination"]) / "scan.tif"
     ).read_bytes()
     assert (source / "scan.tif").exists()
-    assert store.read()[0]["staged_copy"]["destination"] == str(incoming)
+    assert store.read()[-1]["staged_copy"]["destination"] == str(incoming)
+    for old in copies[:-1]:
+        assert (Path(old["destination"]) / "scan.tif").is_file()
 
 
 @pytest.mark.parametrize("change", ["storage", "rig", "owner", "parameters"])

@@ -173,9 +173,38 @@ def test_native_logout_never_forces_open_files_closed(monkeypatch, code):
         accounts.ctypes,
         "WinDLL",
         lambda *a: SimpleNamespace(WNetCancelConnection2W=Cancel()),
+        raising=False,
     )
     if code == 2401:
         with pytest.raises(credentials.LoginError, match="close open share files"):
             accounts.disconnect_share(r"\\synthetic\share")
     else:
         accounts.disconnect_share(r"\\synthetic\share")
+
+
+@pytest.mark.parametrize("incoming_root", [None, "local", r"Z:\incoming"])
+def test_copy_controls_work_without_a_remote_account(tmp_path, incoming_root):
+    from PyQt6.QtWidgets import QApplication
+
+    application = QApplication.instance() or QApplication([])
+    machine = None
+    if incoming_root is not None:
+        machine = {
+            "source_roots": [str(tmp_path / "source")],
+            "incoming_root": (
+                str(tmp_path / "incoming")
+                if incoming_root == "local"
+                else incoming_root
+            ),
+        }
+    window = app.Window(app.Store(tmp_path / "state", machine))
+    try:
+        assert window.source.isEnabled()
+        assert window.copy_button.isEnabled()
+        assert window.queue_button.isEnabled()
+        assert window.run_button.isEnabled()
+        assert not window.sign_in_button.isEnabled()
+        assert not window.register_button.isEnabled()
+    finally:
+        window.close()
+        application.processEvents()

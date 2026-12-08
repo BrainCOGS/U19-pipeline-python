@@ -237,3 +237,26 @@ def test_cleanup_disabled_by_default_is_preview(installation, monkeypatch):
     )
     bootstrap.launch(root, config, "cleanup")
     assert "--cleanup" in commands[0] and "--apply-cleanup" not in commands[0]
+
+
+def test_scheduled_copy_reports_an_active_launcher(installation):
+    root, _ = installation
+    with bootstrap.runtime_lock(root):
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(PROJECT / "deployment/bootstrap.py"),
+                "--root",
+                str(root),
+                "copy",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+    assert result.returncode != 0
+    assert "Scheduled copy did not run" in result.stderr
+    assert "Scheduled copy did not run" in (root / "logs/launcher.log").read_text(
+        encoding="utf-8"
+    )

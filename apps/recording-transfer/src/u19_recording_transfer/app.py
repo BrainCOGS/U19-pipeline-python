@@ -12,6 +12,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import socket
 import sys
 import tempfile
@@ -52,6 +53,10 @@ from .recording_options import (
     matching_sessions,
 )
 from . import __version__
+
+
+FINISHED_TRANSFER_STATUSES = ("Complete", "Registered", "Local deleted", "Cancelled")
+COPY_PARTIAL_NAME = re.compile(r"\.u19-transfer-[a-z0-9_]{8}\.partial")
 
 
 def now():
@@ -143,15 +148,23 @@ class Store:
             matches = [
                 job
                 for job in jobs
-                if job["source"] == str(source) and job["status"] != "Cancelled"
+                if Path(job["source"]) == source and job["status"] != "Cancelled"
             ]
+            if any(job["status"] not in FINISHED_TRANSFER_STATUSES for job in matches):
+                raise ValueError(
+                    "This folder is already queued. Use Run pending to retry it."
+                )
+            if registration_plan is not None and any(
+                "registration_plan" in job or job["status"] == "Registered"
+                for job in matches
+            ):
+                raise ValueError("This folder already has a registration job.")
             if (
                 registration_plan is not None
-                and len(matches) == 1
-                and matches[0]["status"] == "Complete"
-                and "registration_plan" not in matches[0]
+                and matches
+                and matches[-1]["status"] == "Complete"
             ):
-                job = matches[0]
+                job = matches[-1]
                 require_user(self.machine, job.get("queued_by"))
                 from .rigs import require_matching_job
 
@@ -171,10 +184,6 @@ class Store:
                 )
                 self.save(jobs)
                 return job
-            if matches:
-                raise ValueError(
-                    "This folder is already queued. Use Run pending to retry it."
-                )
             transfer_id = uuid.uuid4().hex
             destination = (
                 root / modality / socket.gethostname() / transfer_id / source.name
@@ -277,9 +286,17 @@ def copy_job(job, report, stop, delay=0):
     if time.time() - newest < job["quiet_minutes"] * 60:
         return False, "Waiting for folder quiet period"
     if destination.exists():
-        inventory(
-            destination, allow_empty=True
-        )  # reject existing links before any writes
+        existing = inventory(destination, allow_empty=True)
+        expected_paths = {Path(relative) for relative in before}
+        for relative in map(Path, existing):
+            # A killed copier may leave its temporary file in the recording tree.
+            if (
+                COPY_PARTIAL_NAME.fullmatch(relative.name)
+                and relative not in expected_paths
+            ):
+                partial = destination / relative
+                reject_linked_ancestors(partial)
+                partial.unlink(missing_ok=True)
     destination.mkdir(parents=True, exist_ok=True)
     total = sum(size for size, _ in before.values())
     copied = 0
@@ -359,7 +376,7 @@ def run_pending(store, report, stop, delay=0, adapter_factory=None, only_job_id=
         errors = 0
         for job in jobs:
             if (
-                job["status"] in ("Complete", "Registered", "Local deleted")
+                job["status"] in FINISHED_TRANSFER_STATUSES
                 or stop.is_set()
                 or (only_job_id is not None and job["id"] != only_job_id)
             ):
@@ -726,10 +743,12 @@ class Window(QMainWindow):
         self.refresh_account_controls()
 
     def refresh_account_controls(self):
-        from .accounts import active_user
+        from .accounts import active_user, primary_identity
 
         try:
-            required = not self.demo
+            required = (
+                not self.demo and primary_identity(self.store.machine) is not None
+            )
             username = active_user(self.store.machine) if required else None
         except Exception:
             required, username = True, None
@@ -740,10 +759,10 @@ class Window(QMainWindow):
             else (
                 "Signed out · Sign in to copy or register"
                 if required
-                else "Demo / local copy · No remote account"
+                else "No remote account required"
             )
         )
-        self.sign_in_button.setVisible(not username)
+        self.sign_in_button.setVisible(required and not username)
         self.sign_in_button.setEnabled(required and not busy)
         for button in [
             self.change_user_button,
