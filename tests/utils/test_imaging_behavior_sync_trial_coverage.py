@@ -143,13 +143,17 @@ def test_trial_with_a_single_imaged_frame_is_dropped(run_sync):
     assert _imaged(sync) == [True, False, False, False, False]
 
 
-def test_trial_straddling_two_acquisitions_is_dropped(run_sync):
+@pytest.mark.parametrize("packetless_frames", [0, 3])
+def test_trial_straddling_two_acquisitions_is_dropped(run_sync, packetless_frames):
     """Imaging was stopped and restarted during trial 3."""
     log = _log()
     rows = _frames(log, lead=30, trail=30)
     a = 30 + 2 * 50 + 10
     b = 30 + 2 * 50 + 40
-    sync = run_sync([_file(rows[:a], 1), _file(rows[b:], 2)], log)
+    restarted = rows[b:].copy()
+    restarted[:packetless_frames, 1] = np.nan
+    restarted[:packetless_frames, 2:] = 0
+    sync = run_sync([_file(rows[:a], 1), _file(restarted, 2)], log)
     assert _imaged(sync) == [True, True, False, True, True]
 
 
@@ -212,3 +216,48 @@ def test_partial_trial_labels_and_block_spans_are_consistent(run_sync, case):
         np.testing.assert_array_equal(span, [retained[0] + 1, retained[-1] + 1])
     else:
         assert span.size == 0
+
+
+def test_restart_after_a_complete_trial_does_not_erase_or_extend_it(run_sync):
+    log = _log()
+    rows = _frames(log)
+    first = rows[:100]
+    second = rows[110:].copy()
+    second[:3, 1] = np.nan
+    second[:3, 2:] = 0
+    with pytest.warns(UserWarning, match="trial 3 was only partly imaged"):
+        # Acquisition 2 starts well after trial 3 begins, even though it has a
+        # few frames before its first packet.
+        sync = run_sync([_file(first, 1), _file(second, 2)], log)
+    assert _imaged(sync) == [True, True, False, True, True]
+    np.testing.assert_array_equal(
+        sync["sync_im_frame_span_by_behav_trial"][1], [51, 100]
+    )
+
+
+def test_partial_trial_packets_still_anchor_the_behavior_clock(run_sync):
+    log = _log()
+    rows = _frames(log)[10:35]
+    with pytest.warns(UserWarning, match="trial 1 was only partly imaged"):
+        sync = run_sync([_file(rows)], log)
+
+    assert not any(_imaged(sync))
+    assert not sync["sync_behav_trial_by_im_frame"].any()
+    times, slope, offset, _ = ibs.frame_times_on_behavior_clock(sync, log)
+    np.testing.assert_allclose(times, rows[:, 0])
+    assert slope == pytest.approx(1)
+    assert offset == pytest.approx(0, abs=1e-12)
+
+
+def test_cli_reports_clock_fit_when_every_trial_is_partial(monkeypatch, capsys):
+    log = _log()
+    info = _file(_frames(log)[10:35])
+    monkeypatch.setattr(ibs, "parse_scanimage_sync", lambda _: info)
+    monkeypatch.setattr(ibs, "load_behavior_log", lambda _: log)
+
+    with pytest.warns(UserWarning, match="trial 1 was only partly imaged"):
+        ibs._main([info.movie_file, "--behavior-mat", "behavior.mat"])
+
+    output = capsys.readouterr().out
+    assert "frames with behavior info: 0" in output
+    assert "behavior-clock fit: slope=1.000000000" in output

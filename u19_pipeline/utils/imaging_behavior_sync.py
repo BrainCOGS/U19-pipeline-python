@@ -34,7 +34,6 @@ import re
 import warnings
 from dataclasses import dataclass, field
 from datetime import datetime
-from pathlib import Path
 
 import numpy as np
 
@@ -210,7 +209,7 @@ def _trial_fully_imaged(trial, frames, frame_time, sync_time, sync_iter,
     if not has.any():
         return t.size == 0
     offset = np.median(sync_time[frames][has] - t[itr[has] - 1])
-    acqs = np.unique(frame_acq[frames])
+    acqs = np.unique(frame_acq[frames[has]])
     if acqs.size > 1:
         return False
     acq_time = frame_time[frame_acq == acqs[0]]
@@ -247,7 +246,7 @@ def sync_imaging_behavior(tif_files, log=None, min_behavior_secs=MIN_BEHAVIOR_SE
         info = parse_scanimage_sync(tif_file)
 
         if i_file == 0 and np.all(np.isnan(info.sync_time)):
-            warnings.warn('Sync data was not found')
+            warnings.warn('Sync data was not found', stacklevel=2)
             return None
 
         # trust the acquisition number embedded in the file name over the header
@@ -257,7 +256,8 @@ def sync_imaging_behavior(tif_files, log=None, min_behavior_secs=MIN_BEHAVIOR_SE
             if file_acquis != info.acquisition:
                 warnings.warn(
                     f'Acquisition number according to file name ({file_acquis}) '
-                    f'not equal to that stored ({info.acquisition}) in file {tif_file}.')
+                    f'not equal to that stored ({info.acquisition}) in file {tif_file}.',
+                    stacklevel=2)
                 info.acquisition = file_acquis
 
         # express all times relative to the first file's epoch
@@ -292,6 +292,7 @@ def sync_imaging_behavior(tif_files, log=None, min_behavior_secs=MIN_BEHAVIOR_SE
     sync_block = np.concatenate([f.block for f in files])
     sync_trial = np.concatenate([f.trial for f in files])
     sync_iter = np.concatenate([f.iteration for f in files])
+    frame_acq = np.concatenate([np.full(f.num_frames, f.acquisition) for f in files])
 
     if np.any(np.diff(frame_time) <= 0):
         raise ValueError('Frame times are not in strictly ascending order. '
@@ -309,12 +310,14 @@ def sync_imaging_behavior(tif_files, log=None, min_behavior_secs=MIN_BEHAVIOR_SE
     poor = delta_time > min_behavior_secs
     if np.any(poor):
         warnings.warn('long lags encountered between synching timestamps: '
-                      f'{delta_time[poor]}')
+                      f'{delta_time[poor]}', stacklevel=2)
 
-    for a, b in zip(i1, i2):
-        sync_block[a:b + 1] = sync_block[a - 1]
-        sync_trial[a:b + 1] = sync_trial[a - 1]
-        sync_iter[a:b + 1] = sync_iter[a - 1]
+    for a, b in zip(i1, i2, strict=True):
+        # A packet-less start of a new acquisition cannot inherit an old trial.
+        end = min(b + 1, np.searchsorted(frame_acq, frame_acq[a - 1], side='right'))
+        sync_block[a:end] = sync_block[a - 1]
+        sync_trial[a:end] = sync_trial[a - 1]
+        sync_iter[a:end] = sync_iter[a - 1]
 
     if np.any((sync_block == 0) != (sync_trial == 0)):
         raise ValueError('Incompatible presence of block/trial synchronization info.')
@@ -323,7 +326,7 @@ def sync_imaging_behavior(tif_files, log=None, min_behavior_secs=MIN_BEHAVIOR_SE
     # stream but not in the behavior log; erase them
     if blocks is not None:
         img_block, blk_brackets = split_vec(sync_block)
-        for j_block, (a, b) in zip(img_block, blk_brackets):
+        for j_block, (a, b) in zip(img_block, blk_brackets, strict=True):
             if j_block < 1:
                 continue
             n_trials = np.size(blocks[j_block - 1].trial)
@@ -332,7 +335,7 @@ def sync_imaging_behavior(tif_files, log=None, min_behavior_secs=MIN_BEHAVIOR_SE
                 warnings.warn(
                     f'Nonexistent trial {max_trial} recorded in imaging data for '
                     f'behavioral block {j_block} ({n_trials} trials); '
-                    'will assume that it was aborted.')
+                    'will assume that it was aborted.', stacklevel=2)
                 erase = np.flatnonzero(sync_trial[a:b + 1] == max_trial) + a
                 sync_block[erase] = 0
                 sync_trial[erase] = 0
@@ -367,7 +370,6 @@ def sync_imaging_behavior(tif_files, log=None, min_behavior_secs=MIN_BEHAVIOR_SE
     # ---- Spans: first/last frame (1-based, over the concatenated frame axis)
     # for each behavior block, trial and iteration
     img_block, blk_brackets = split_vec(sync_block)
-    frame_acq = np.concatenate([np.full(f.num_frames, f.acquisition) for f in files])
     frame_period = np.median(np.diff(frame_time)) if frame_time.size > 1 else 0.0
 
     n_blocks = len(blocks) if blocks is not None else int(sync_block.max())
@@ -379,18 +381,20 @@ def sync_imaging_behavior(tif_files, log=None, min_behavior_secs=MIN_BEHAVIOR_SE
         run = np.flatnonzero(img_block == i_block)
         if run.size == 0:
             continue
-        a, b = blk_brackets[run[0]]
-        span_by_block[i_block - 1] = np.array([a + 1, b + 1])  # 1-based
+        a, b = blk_brackets[run[0], 0], blk_brackets[run[-1], 1]
 
-        # trial runs within this block
-        trial_vals, trial_brackets = split_vec(sync_trial[a:b + 1])
+        # One block may resume after packet-less frames at an acquisition restart.
+        block_trials = np.where(sync_block[a:b + 1] == i_block, sync_trial[a:b + 1], 0)
+        trial_vals, trial_brackets = split_vec(block_trials)
         trial_brackets = trial_brackets + a            # absolute 0-based
         n_trials = (np.size(blocks[i_block - 1].trial)
                     if blocks is not None else int(trial_vals.max()))
         trial_span = [np.zeros((0, 2), dtype=np.int64)] * n_trials
-        for t_val, (ta, tb) in zip(trial_vals, trial_brackets):
+        for t_val, (ta, tb) in zip(trial_vals, trial_brackets, strict=True):
             if t_val > 0:
-                trial_span[t_val - 1] = np.array([ta + 1, tb + 1])  # 1-based
+                previous = trial_span[t_val - 1]
+                first = previous[0] if previous.size else ta + 1
+                trial_span[t_val - 1] = np.array([first, tb + 1])  # 1-based
 
         # trials that imaging only partly covered (it started or stopped
         # during them, or they fall in a gap between acquisitions) get no span,
@@ -428,7 +432,7 @@ def sync_imaging_behavior(tif_files, log=None, min_behavior_secs=MIN_BEHAVIOR_SE
 
             # iterations without info fall in the same frame as the previous one
             no_info, nb = split_vec((iteration[:, 0] < 1).astype(int))
-            for v, (na, nbend) in zip(no_info, nb):
+            for v, (na, nbend) in zip(no_info, nb, strict=True):
                 if v == 1 and na > 0:
                     iteration[na:nbend + 1] = iteration[na - 1]
 
@@ -458,16 +462,24 @@ def behavior_times_by_page(sync, log):
 
     A page gets a time when its packet names a (block, trial, iteration) that
     exists in the behavior log: ``trial.start + trial.time[iteration - 1]``.
-    Pages without a packet, with zeroed indices, or naming a trial or
-    iteration the log does not contain (an aborted final trial) get NaN.
+    Original packet labels are used even when partial trials have no frame span.
+    Pages without a packet or with indices missing from the log get NaN.
     """
     blocks = _as_list(log.block)
-    sync_time = np.concatenate([f.sync_time for f in sync['files']])
+    files = sync['files']
+    sync_time = np.concatenate([f.sync_time for f in files])
+    if all(isinstance(f, FileSyncInfo) for f in files):
+        block = np.concatenate([f.block for f in files])
+        trial = np.concatenate([f.trial for f in files])
+        iteration = np.concatenate([f.iteration for f in files])
+    else:
+        # Support sync dictionaries whose files contain only timing metadata.
+        block = sync['sync_behav_block_by_im_frame']
+        trial = sync['sync_behav_trial_by_im_frame']
+        iteration = sync['sync_behav_iter_by_im_frame']
     behav_t = np.full(sync_time.size, np.nan)
     for i in np.flatnonzero(~np.isnan(sync_time)):
-        blk = int(sync['sync_behav_block_by_im_frame'][i])
-        tri = int(sync['sync_behav_trial_by_im_frame'][i])
-        itr = int(sync['sync_behav_iter_by_im_frame'][i])
+        blk, tri, itr = int(block[i]), int(trial[i]), int(iteration[i])
         if blk < 1 or tri < 1 or itr < 1 or blk > len(blocks):
             continue
         trials = _as_list(blocks[blk - 1].trial)
@@ -608,8 +620,10 @@ def _main(argv=None):
         print(f'behavior-clock fit: slope={slope:.9f}, offset={offset:.3f}s, '
               f'residual std={res * 1000:.1f} ms')
         print(f'frame 1 behavior time: {ts[0]:.3f}s, last: {ts[-1]:.3f}s')
-        print(f'iteration {itr[np.flatnonzero(blk > 0)[0]]} of trial '
-              f'{tri[np.flatnonzero(blk > 0)[0]]} is the first synced frame')
+        retained = np.flatnonzero(blk > 0)
+        if retained.size:
+            first = retained[0]
+            print(f'iteration {itr[first]} of trial {tri[first]} is the first synced frame')
 
 
 if __name__ == '__main__':

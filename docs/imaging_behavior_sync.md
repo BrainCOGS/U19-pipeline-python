@@ -215,8 +215,8 @@ $ uv run python -m u19_pipeline.utils.imaging_behavior_sync \
       ~/neuro-data/ef932_act131_08072026_00001_00001.tif \
       --behavior-mat ~/neuro-data/Session_..._ef932_act131_20260807_1.mat
 1 file(s), 2000 frames
-frames with behavior info: 1357 (67.8%)
-  block 1: trials 1-3, frames 644-2000
+frames with behavior info: 1047 (52.4%)
+  block 1: trials 1-2, frames 644-1690
   trial 1 frame span: [644, 1176]
   trial 2 frame span: [1177, 1690]
   trial 3 frame span: (not imaged)
