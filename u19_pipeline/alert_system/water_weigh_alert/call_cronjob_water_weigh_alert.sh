@@ -1,4 +1,3 @@
-
 #!/bin/bash
 
 CRON_JOB_NAME="call_cronjob_water_weigh_alert.sh"
@@ -7,9 +6,7 @@ source "$CRON_FAILURE_HELPER_DIR/cron_failure_handler.sh"
 
 echo $(pwd)
 
-source /home/u19prod@pu.win.princeton.edu/.bashrc
-source /home/u19prod@pu.win.princeton.edu/.bash_profile
-
-conda activate U19-pipeline_python_env3
-cd "/home/u19prod@pu.win.princeton.edu/Datajoint_projs/U19-pipeline_python/"
-python ./u19_pipeline/alert_system/water_weigh_alert/cronjob_water_weigh_alert.py
+# Sources u19prod's ~/.bashrc and ~/.bash_profile, activates conda (default)
+# or checks the uv .venv (U19_CRON_ENV=uv), and cds into the checkout.
+source "$(dirname "${BASH_SOURCE[0]}")/../../cron_env.sh"
+u19_cron_python ./u19_pipeline/alert_system/water_weigh_alert/cronjob_water_weigh_alert.py
