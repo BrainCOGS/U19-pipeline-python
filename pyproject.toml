@@ -75,7 +75,10 @@ dev = [
 [tool.pytest.ini_options]
 minversion = "9.0"
 # pytest 9 reads pyproject.toml natively and needs "args"-type options as TOML lists.
-addopts = ["-ra", "--showlocals", "--strict-config", "--strict-markers", "--import-mode=importlib", "--doctest-modules"]
+addopts = ["-ra", "--showlocals", "--strict-config", "--strict-markers", "--import-mode=importlib", "--doctest-modules",
+    # dash (pipeline extra) ships a pytest plugin that nothing here uses, and its
+    # old-style hook markers raise PytestRemovedIn10Warning while pytest loads it.
+    "-p", "no:dash"]
 xfail_strict = true
 log_level = "INFO"
 testpaths = ["tests"]
@@ -94,11 +97,17 @@ filterwarnings = [
 exclude-newer = "14 days"
 # Exempt from the cooldown: datajoint 0.14.10 (drops pkg_resources) and the
 # pyjwt 2.15 / werkzeug 3.1.9 security fixes.
-# Also the releases that fix what `uv audit` flags, uploaded inside the window:
-# certifi 2026.10.19 (PYSEC-2026-4320, compromised emSign roots), Pillow 13.0.0
-# (TiffDecode / multi-frame loader advisories), filelock 4.2.1, gitpython 3.2.1
-# and setuptools 84.1.0. Drop each once that release is older than the window.
-exclude-newer-package = { datajoint = "0 days", pyjwt = "0 days", werkzeug = "0 days", certifi = "2026-10-21T00:00:00Z", pillow = "2026-10-17T00:00:00Z", filelock = "2026-10-18T00:00:00Z", gitpython = "2026-10-15T00:00:00Z", setuptools = "2026-10-20T00:00:00Z" }
+# To take a security fix that is still inside the window, add a dated cutoff for
+# that package here and drop it once the release is older than the window: a
+# leftover date holds the package back and blocks later fixes.
+exclude-newer-package = { datajoint = "0 days", pyjwt = "0 days", werkzeug = "0 days" }
 # `uv audit` is still behind a preview flag. Declaring it here lets CI and
 # local runs call `uv audit` without `--preview-features audit-command`.
 preview-features = ["audit-command"]
+
+[tool.uv.audit]
+# GHSA-3r7g-mq96-7hhc: PyTables unpickles HDF5 attributes on read, so opening an
+# untrusted .h5 file can run code. No fixed release is on PyPI yet (latest is
+# 3.11.1). The pipeline reads .h5 files written by the lab's own rigs and DLC
+# runs. Once PyTables 3.12 is out, upgrade and set allow_pickle=False.
+ignore-until-fixed = ["GHSA-3r7g-mq96-7hhc"]

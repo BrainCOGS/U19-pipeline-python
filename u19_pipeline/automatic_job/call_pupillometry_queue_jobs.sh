@@ -2,6 +2,10 @@
 
 #!/bin/bash
 
+CRON_JOB_NAME="call_pupillometry_queue_jobs.sh"
+CRON_FAILURE_HELPER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/." && pwd)"
+source "$CRON_FAILURE_HELPER_DIR/cron_failure_handler.sh"
+
 echo $(pwd)
 
 source /home/u19prod@pu.win.princeton.edu/.bashrc
