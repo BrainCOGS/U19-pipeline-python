@@ -205,15 +205,15 @@ def repository_update_warning(repository, repository_dir, where, job_id, message
 # Jobs the processing code queues are named job_id_<id> and carry the checkout they run
 # from as their comment (sbatch --comment). Jobs queued before that have no comment
 # ("(null)" in squeue) and could be running from any checkout.
-processing_job_prefix = "job_id_"
+processing_job_name = re.compile(r"job_id_[0-9]+")
 untagged_job_comments = ("", "(null)")
 
 
 def running_jobs_command(user, ssh_target=None):
     """
-    Command that lists the running jobs of user as "name|comment" lines
+    Command that lists the pending and running jobs of user as "name|comment" lines
     """
-    command = ["squeue", "-h", "-u", user, "-t", "RUNNING", "-o", "%j|%k"]
+    command = ["squeue", "-h", "-u", user, "-t", "PENDING,RUNNING", "-o", "%j|%k"]
     if ssh_target:
         return ["ssh", "-o", "BatchMode=yes", ssh_target, shlex.join(command)]
     return command
@@ -233,10 +233,10 @@ def parse_running_jobs(stdout):
 
 def running_jobs(user, ssh_target=None, timeout=60):
     """
-    Running jobs of user (through ssh if ssh_target is given)
+    Pending and running jobs of user (through ssh if ssh_target is given)
     Returns:
     ok   (bool)       = True if squeue answered
-    jobs (list | str) = (name, comment) of each running job, otherwise why squeue failed
+    jobs (list | str) = (name, comment) of each pending or running job, otherwise why squeue failed
     """
     command = running_jobs_command(user, ssh_target)
     try:
@@ -256,12 +256,12 @@ def running_jobs(user, ssh_target=None, timeout=60):
 
 def jobs_using_checkout(jobs, repository_dir):
     """
-    Names of the processing jobs (from running_jobs) that may be running from repository_dir
+    Names of the processing jobs (from running_jobs) that may use repository_dir
     """
     return [
         name
         for name, comment in jobs
-        if name.startswith(processing_job_prefix)
+        if processing_job_name.fullmatch(name)
         and (comment == repository_dir or comment in untagged_job_comments)
     ]
 
@@ -305,18 +305,18 @@ def checkout_behind(repository_dir, git_url, ssh_target=None, timeout=60):
     local, latest = lines[0], lines[1]
     if local == latest:
         return False, local[:7]
-    return True, local[:7] + " is behind " + latest[:7]
+    return True, f"checkout {local[:7]} differs from remote {latest[:7]}"
 
 
 def repository_skip_note(repository, repository_dir, where, hours, jobs):
     """
-    Slack message for a processing repository not pulled for long because jobs kept running from it
+    Slack message for a processing repository whose updates have been skipped because jobs use it
     """
     return {
         "text": (
-            f":hourglass: *{repository}* (`{repository_dir}` on {where}) has not been"
-            f" updated for {hours:.0f} h: there were always jobs running from it"
-            f" (now {', '.join(jobs)}). It will be pulled before the first job queued"
-            " while none of them runs."
+            f":hourglass: *{repository}* (`{repository_dir}` on {where})"
+            f" skipped its first pull {hours:.0f} h ago and still has pending or running"
+            f" jobs ({', '.join(jobs)}). The next submission with an idle checkout"
+            " will try to pull again."
         )
     }

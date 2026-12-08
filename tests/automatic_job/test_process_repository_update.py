@@ -184,13 +184,13 @@ def test_running_jobs_are_listed_with_squeue_over_ssh():
 
     assert command[:4] == ["ssh", "-o", "BatchMode=yes", "u19prod@host"]
     assert shlex.split(command[4]) == [
-        "squeue", "-h", "-u", "u19prod", "-t", "RUNNING", "-o", "%j|%k",
+        "squeue", "-h", "-u", "u19prod", "-t", "PENDING,RUNNING", "-o", "%j|%k",
     ]  # fmt: skip
 
 
 def test_running_jobs_are_listed_locally_without_ssh_target():
     assert running_jobs_command("u19prod") == [
-        "squeue", "-h", "-u", "u19prod", "-t", "RUNNING", "-o", "%j|%k",
+        "squeue", "-h", "-u", "u19prod", "-t", "PENDING,RUNNING", "-o", "%j|%k",
     ]  # fmt: skip
 
 
@@ -213,7 +213,7 @@ def test_squeue_lines_are_name_and_comment():
         # queued before sbatch tagged jobs with their checkout: could be using it
         ([("job_id_2", "(null)"), ("job_id_3", "")], ["job_id_2", "job_id_3"]),
         # other u19prod jobs (pupillometry, interactive) don't run from the checkout
-        ([("pupil_9", REPO), ("bash", "(null)")], []),
+        ([("job_id_M123_20260518", "(null)"), ("bash", "(null)")], []),
         ([("job_id_1", OTHER), ("job_id_4", REPO)], ["job_id_4"]),
     ],
 )

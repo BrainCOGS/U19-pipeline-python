@@ -20,9 +20,6 @@ import u19_pipeline.utils.slack_utils as slack_utils
 slurms_filepath = "u19_pipeline/automatic_job/SlurmFiles"
 default_slurm_filename = "slurm_real.slurm"
 
-default_preprocessing_tool = "kilosort2"
-default_matlab_ver = "R2020b"
-
 
 def generate_slurm_file(job_id, program_selection_params, params=None, preparams=None):
     """
@@ -107,7 +104,7 @@ def get_repository_dir(program_selection_params, modality):
 # Result of the repository update of this run, by checkout (pull & warn once per cron run)
 repository_updates = dict()
 
-# Pulls skipped because jobs were running from the checkout, by checkout: since when, and
+# Pulls skipped because jobs were pending or running, by checkout: since when, and
 # whether Slack was told. Kept in a file because every cron run is a new process.
 repository_skips_file = str(
     pathlib.Path(slurms_filepath, "repository_update_skips.json")
@@ -160,8 +157,7 @@ def skip_repository_update(
     repository, repository_dir, git_url, ssh_target, where, jobs
 ):
     """
-    Leave a checkout as it is while jobs run from it (a pull would change their code
-    under them); say so in Slack once if that has lasted repository_skip_note_after_s
+    Leave a checkout as it is while jobs using it are pending or running; say so in Slack once if that has lasted repository_skip_note_after_s
     Returns: as update_process_repository
     """
     behind, message = slurm_utils.checkout_behind(repository_dir, git_url, ssh_target)
@@ -170,7 +166,7 @@ def skip_repository_update(
         return True, message
 
     skipped_for, note = record_repository_skip(repository_dir, time.time())
-    message = "not pulled while " + ", ".join(jobs) + " run from it (" + message + ")"
+    message = f"not pulled while {', '.join(jobs)} are pending or running ({message})"
     if note:
         try:
             slack_utils.send_slack_notification(
@@ -187,7 +183,7 @@ def skip_repository_update(
 def update_process_repository(job_id, program_selection_params, modality):
     """
     Fast-forward the processing repository in the cluster before queuing a job
-    Not while jobs run from it: the job is then queued on the code there, and the next
+    Pending or running jobs hold the checkout at its current code, and the next
     cron run tries again
     If it can't be updated, warn in Slack (once per run) and let the job run on the code there
     Returns:
@@ -212,7 +208,7 @@ def update_process_repository(job_id, program_selection_params, modality):
 
     listed, jobs = slurm_utils.running_jobs(cluster_vars["user"], ssh_target)
     if not listed:
-        updated, message = False, "could not list the running jobs: " + jobs
+        updated, message = False, "could not list pending and running jobs: " + jobs
     else:
         busy = slurm_utils.jobs_using_checkout(jobs, repository_dir)
         if busy:
@@ -266,27 +262,30 @@ def queue_slurm_file(
     repository_dir = get_repository_dir(program_selection_params, modality)
 
     command = [
-        "ssh",
-        cluster_vars["user"] + "@" + cluster_vars["hostname"],
         "sbatch",
         "--export=recording_process_id="
         + job_id
-        + ",raw_data_directory='"
+        + ",raw_data_directory="
         + raw_directory
-        + "',processed_data_directory='"
+        + ",processed_data_directory="
         + proc_directory
-        + "',repository_dir='"
+        + ",repository_dir="
         + repository_dir
-        + "',process_script_path='"
-        + program_selection_params["process_script"]
-        + "'",
-        # which checkout the job runs from: its pull waits while the job runs
+        + ",process_script_path="
+        + program_selection_params["process_script"],
+        # Keep the checkout stable while this job is pending or running.
         "--comment=" + repository_dir,
         slurm_location,
     ]
 
-    if program_selection_params["process_cluster"] == "spock" and is_this_spock():
-        command = command[2:]
+    # Run directly on spock there is no shell, and quotes would reach the job (#203).
+    # Through ssh the remote shell parses the command: quote each word for it.
+    if not (program_selection_params["process_cluster"] == "spock" and is_this_spock()):
+        command = [
+            "ssh",
+            cluster_vars["user"] + "@" + cluster_vars["hostname"],
+            *(shlex.quote(word) for word in command),
+        ]
 
     # The job's uv environment has to be complete before sbatch: nodes have no internet
     if ephys_job_uses_uv(program_selection_params) or imaging_job_uses_uv(
