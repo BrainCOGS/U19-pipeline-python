@@ -36,8 +36,24 @@ _u19_cron_repo="${U19_CRON_REPO:-$_u19_cron_home/Datajoint_projs/U19-pipeline_py
 # with other extras would remove packages the next wrapper needs.
 U19_CRON_UV_SYNC="uv sync --locked --extra pipeline --no-dev"
 
+# The ERR trap does not run for an explicit exit. Use the same handler when
+# the wrapper has installed it, and keep the exit status for other wrappers.
+_u19_cron_fail() {
+    if declare -F cron_failure_report >/dev/null; then
+        cron_failure_report "$@"
+    fi
+    exit "$1"
+}
+
+# A per-job setting takes precedence over the default in the profile.
+_u19_cron_has_setting=${U19_CRON_ENV+x}
+_u19_cron_requested=${U19_CRON_ENV-}
+
 source "$_u19_cron_home/.bashrc"
 source "$_u19_cron_home/.bash_profile"
+if [ "$_u19_cron_has_setting" = x ]; then
+    U19_CRON_ENV=$_u19_cron_requested
+fi
 
 case "${U19_CRON_ENV:-conda}" in
 conda)
@@ -51,19 +67,19 @@ uv)
         echo "cron_env.sh: U19_CRON_ENV=uv but uv is not on PATH ($PATH)." \
             "Install uv for this user or add it to PATH in ~/.bash_profile," \
             "or unset U19_CRON_ENV to run from conda." >&2
-        exit 127
+        _u19_cron_fail 127 "cron_env.sh: uv is not on PATH"
     fi
     if [ ! -x "$_u19_cron_venv/bin/python" ]; then
         echo "cron_env.sh: U19_CRON_ENV=uv but $_u19_cron_venv/bin/python does not exist." \
             "Build it once: cd \"$_u19_cron_repo\" && $U19_CRON_UV_SYNC" \
             "(or unset U19_CRON_ENV to run from conda)." >&2
-        exit 1
+        _u19_cron_fail 1 "cron_env.sh: missing $_u19_cron_venv/bin/python"
     fi
     ;;
 *)
     echo "cron_env.sh: unknown U19_CRON_ENV='$U19_CRON_ENV';" \
         "use 'conda' (the default, also when unset) or 'uv'. Nothing was run." >&2
-    exit 2
+    _u19_cron_fail 2 "cron_env.sh: invalid U19_CRON_ENV=$U19_CRON_ENV"
     ;;
 esac
 
@@ -82,22 +98,33 @@ _u19_cron_synced=
 _u19_cron_uv_sync() {
     [ -n "$_u19_cron_synced" ] && return 0
     echo "cron_env.sh: $U19_CRON_UV_SYNC (in $PWD)"
-    if ! $U19_CRON_UV_SYNC; then
+    local status
+    if UV_PROJECT_ENVIRONMENT="$_u19_cron_venv" $U19_CRON_UV_SYNC; then
+        _u19_cron_synced=1
+    else
+        status=$?
         echo "cron_env.sh: '$U19_CRON_UV_SYNC' failed in $PWD; not running any script." \
             "Set U19_CRON_ENV=conda (or unset it) to go back to conda." >&2
-        exit 1
+        _u19_cron_fail "$status" "$U19_CRON_UV_SYNC"
     fi
-    _u19_cron_synced=1
     export VIRTUAL_ENV="$_u19_cron_venv"
     export PATH="$VIRTUAL_ENV/bin:$PATH"
 }
 
 # Runs `python "$@"` in the chosen environment and returns its exit status.
 u19_cron_python() {
+    local python_bin=python status
     if [ "$_u19_cron_mode" = uv ]; then
         _u19_cron_uv_sync
-        "$VIRTUAL_ENV/bin/python" "$@"
-    else
-        python "$@"
+        python_bin="$VIRTUAL_ENV/bin/python"
     fi
+    if "$python_bin" "$@"; then
+        return 0
+    else
+        status=$?
+    fi
+    if declare -F cron_failure_report >/dev/null; then
+        cron_failure_report "$status" "$python_bin $*"
+    fi
+    return "$status"
 }

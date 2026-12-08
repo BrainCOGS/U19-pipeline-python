@@ -194,6 +194,7 @@ class Sandbox:
         self.stub("conda")
         self.stub("git")
         self.stub("python")
+        self.stub("notify")
         self.stub(
             "uv",
             extra='if [ -n "$U19_TEST_UV_FAIL" ]; then echo "uv: sync failed" >&2; exit 3; fi',
@@ -218,6 +219,7 @@ class Sandbox:
             "U19_CRON_HOME": str(self.home),
             "U19_CRON_REPO": str(self.repo),
             "U19_TEST_LOG": str(self.log),
+            "CRON_NOTIFICATION_PYTHON": str(self.bin / "notify"),
         }
         full_env.update(env)
         make_cmd = INVOCATIONS.get(invocation, invocation)
@@ -239,6 +241,10 @@ class Sandbox:
 
     def cmd(self, name, args):
         return f"{name} {args}  [cwd={self.repo}]"
+
+    def notification(self, wrapper, status, command, cwd=None):
+        helper = REPO_ROOT / "u19_pipeline/automatic_job/cron_failure_notification.py"
+        return f"notify {helper} {Path(wrapper).name} {status} {command}  [cwd={cwd or self.repo}]"
 
     def venv(self):
         return (
@@ -277,22 +283,29 @@ def test_default_is_conda_as_before(sandbox, wrapper, invocation, value):
     assert proc.stdout.splitlines()[0] == str(sandbox.home)
 
 
-def test_conda_mode_returns_the_python_exit_status(sandbox):
+def test_conda_mode_reports_the_python_exit_status(sandbox):
     sandbox.stub("python", extra="exit 7")
-    proc, log = sandbox.run("u19_pipeline/alert_system/call_cronjob_alert.sh")
+    wrapper = "u19_pipeline/alert_system/call_cronjob_alert.sh"
+    proc, log = sandbox.run(wrapper)
     assert proc.returncode == 7
-    assert log[-1] == sandbox.cmd(
-        "python", "./u19_pipeline/alert_system/cronjob_alert.py"
-    )
+    script = WRAPPERS[wrapper][1][0]
+    assert log[-2:] == [
+        sandbox.cmd("python", script),
+        sandbox.notification(wrapper, 7, f"python {script}"),
+    ]
 
 
-def test_conda_mode_runs_every_tech_alert_script_even_if_one_fails(sandbox):
-    """As before: the three tech alert scripts run one after the other regardless."""
+def test_tech_alert_stops_and_notifies_after_first_failure(sandbox):
     sandbox.stub("python", extra="exit 1")
     wrapper = "u19_pipeline/alert_system/tech_alert/call_cronjob_tech_alert.sh"
     proc, log = sandbox.run(wrapper)
-    assert [line for line in log if line.startswith("python ")] == [
-        sandbox.cmd("python", s) for s in WRAPPERS[wrapper][1]
+    assert proc.returncode == 1
+    script = WRAPPERS[wrapper][1][0]
+    assert log == [
+        *sandbox.sourced(),
+        f"conda activate {CONDA_ENV}  [cwd={sandbox.home}]",
+        sandbox.cmd("python", script),
+        sandbox.notification(wrapper, 1, f"python {script}"),
     ]
 
 
@@ -343,7 +356,12 @@ def test_unknown_value_fails_before_anything_runs(sandbox, invocation):
     assert proc.returncode != 0
     assert "U19_CRON_ENV" in proc.stderr
     assert "mamba" in proc.stderr
-    assert log == sandbox.sourced()
+    assert log == [
+        *sandbox.sourced(),
+        sandbox.notification(
+            wrapper, 2, "cron_env.sh: invalid U19_CRON_ENV=mamba", sandbox.home
+        ),
+    ]
 
 
 @pytest.mark.parametrize("invocation", sorted(INVOCATIONS))
@@ -352,10 +370,13 @@ def test_uv_sync_failure_stops_the_wrapper(sandbox, invocation):
     proc, log = sandbox.run(
         wrapper, invocation, U19_CRON_ENV="uv", U19_TEST_UV_FAIL="1"
     )
-    assert proc.returncode != 0
+    assert proc.returncode == 3
     assert "uv sync" in proc.stderr
-    assert log[-1] == sandbox.cmd("uv", UV_SYNC.removeprefix("uv "))
-    assert not any("python" in line for line in log)
+    assert log == [
+        *sandbox.sourced(),
+        sandbox.cmd("uv", UV_SYNC.removeprefix("uv ")),
+        sandbox.notification(wrapper, 3, UV_SYNC),
+    ]
 
 
 def test_uv_mode_syncs_once_per_wrapper(sandbox):
@@ -383,7 +404,12 @@ def test_uv_missing_gives_a_clear_error(sandbox, invocation):
     assert proc.returncode != 0
     assert "uv" in proc.stderr
     assert "PATH" in proc.stderr
-    assert log == sandbox.sourced()
+    assert log == [
+        *sandbox.sourced(),
+        sandbox.notification(
+            wrapper, 127, "cron_env.sh: uv is not on PATH", sandbox.home
+        ),
+    ]
 
 
 def test_missing_venv_gives_a_clear_error(sandbox):
@@ -393,4 +419,38 @@ def test_missing_venv_gives_a_clear_error(sandbox):
     proc, log = sandbox.run(wrapper, U19_CRON_ENV="uv")
     assert proc.returncode != 0
     assert UV_SYNC in proc.stderr
-    assert log == sandbox.sourced()
+    assert log == [
+        *sandbox.sourced(),
+        sandbox.notification(
+            wrapper,
+            1,
+            f"cron_env.sh: missing {sandbox.repo}/.venv/bin/python",
+            sandbox.home,
+        ),
+    ]
+
+
+def test_crontab_conda_overrides_profile_uv(sandbox):
+    with (sandbox.home / ".bash_profile").open("a") as f:
+        f.write("export U19_CRON_ENV=uv\n")
+    wrapper = "u19_pipeline/alert_system/call_cronjob_alert.sh"
+    proc, log = sandbox.run(
+        wrapper,
+        lambda w: [BASH, "--posix", "-c", 'U19_CRON_ENV=conda source "$1"', "sh", w],
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert sandbox.cmd("python", WRAPPERS[wrapper][1][0]) in log
+    assert not any(line.startswith("uv ") for line in log)
+
+
+def test_uv_sync_targets_the_venv_the_wrapper_uses(sandbox):
+    sandbox.stub(
+        "uv",
+        extra='[ "$UV_PROJECT_ENVIRONMENT" = "$U19_CRON_REPO/.venv" ]',
+    )
+    proc, _ = sandbox.run(
+        "u19_pipeline/alert_system/call_cronjob_alert.sh",
+        U19_CRON_ENV="uv",
+        UV_PROJECT_ENVIRONMENT="/wrong/venv",
+    )
+    assert proc.returncode == 0, proc.stderr

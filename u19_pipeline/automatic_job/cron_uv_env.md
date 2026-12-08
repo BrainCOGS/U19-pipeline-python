@@ -27,11 +27,14 @@ In `uv` mode:
   when nothing changed it only checks `.venv` against the lock and installs nothing. u19proc has internet, so packages are
   downloaded right there.
 - If the sync fails (for example `uv.lock` doesn't match `pyproject.toml`, or a download fails),
-  uv's error and a `cron_env.sh: ... failed` line go to the cron log, the wrapper exits 1 and no
-  script runs.
+  uv's error and a `cron_env.sh: ... failed` line go to the cron log. The wrapper exits with
+  uv's status before running any Python jobs.
 - `uv` not on PATH: exit 127 with a message. A missing `.venv`: exit 1 with the command that
   builds it. In both cases nothing is pulled or run.
-- All wrappers use the same `.venv` and the same sync command (`--extra pipeline`: the job
+- Wrappers that install the [cron failure handler](CRON_FAILURE_NOTIFICATIONS.md) report
+  setup and sync errors and stop on the first failed Python job.
+- All wrappers sync the checkout’s `.venv` even when the profile sets `UV_PROJECT_ENVIRONMENT`.
+  They use the same sync command (`--extra pipeline`: the job
   handler, the pupillometry handlers and `populate_missing_syncbehavior_ephys.py` import the
   element packages, paramiko and scp; the alerts need only the base dependencies). A sync with
   other extras would remove packages from the shared `.venv`, so don't run a plain `uv sync` or
@@ -86,7 +89,8 @@ For every wrapper at once: `export U19_CRON_ENV=uv` in u19prod's `~/.bash_profil
 `cron_env.sh` reads it, after sourcing the profile), or a line `U19_CRON_ENV=uv` at the top of
 the crontab.
 
-To go back to conda, delete that prefix or line (or set `U19_CRON_ENV=conda`). The conda env
+A setting in the crontab takes precedence over the profile. Set `U19_CRON_ENV=conda` to
+return to conda for one job, or remove the global uv setting to return all jobs to conda. The conda env
 and `.venv` can both stay in place, so switching back and forth needs nothing else. The cron
 log of a wrapper that ran from uv has a `cron_env.sh: uv sync ...` line.
 

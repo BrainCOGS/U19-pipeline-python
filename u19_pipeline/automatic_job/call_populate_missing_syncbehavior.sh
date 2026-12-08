@@ -1,5 +1,9 @@
 #!/bin/bash
 
+CRON_JOB_NAME="call_populate_missing_syncbehavior.sh"
+CRON_FAILURE_HELPER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/." && pwd)"
+source "$CRON_FAILURE_HELPER_DIR/cron_failure_handler.sh"
+
 echo $(pwd)
 
 # Sources u19prod's ~/.bashrc and ~/.bash_profile, activates conda (default)
