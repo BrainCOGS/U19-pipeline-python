@@ -95,6 +95,8 @@ def paramfiles(monkeypatch, tmp_path):
     )
     pfc = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(pfc)
+    # An earlier import may have bound the real cluster module on the package.
+    monkeypatch.setattr(pfc, "ft", stubs[CLUSTERS])
 
     written = []
     monkeypatch.setattr(
