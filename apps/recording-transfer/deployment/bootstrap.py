@@ -595,6 +595,13 @@ def main(argv=None):
             with app_log.open("a", encoding="utf-8") as log:
                 return launch(root, config, args.command, args.demo, log)
     except BusyError as exc:
+        if args.command == "copy":
+            LOGGER.error(
+                "Scheduled copy did not run. Close the application or wait for the "
+                "other operation to finish, then run the copy again. %s",
+                exc,
+            )
+            return 1
         LOGGER.info("%s", exc)
         return 0
     except Exception as exc:

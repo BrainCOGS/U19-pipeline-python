@@ -139,3 +139,39 @@ def test_quiet_period_defers_copy(queued):
     assert transfer.run_pending(store, lambda *a: None, threading.Event()) == 0
     assert store.read()[0]["status"] == "Queued"
     assert not Path(job["destination"]).exists()
+
+
+def test_retry_removes_only_abandoned_copy_partials(queued):
+    store, job = queued
+    source = Path(job["source"])
+    destination = Path(job["destination"])
+    (source / "nested").mkdir()
+    (destination / "nested").mkdir(parents=True)
+    expected = "nested/.u19-transfer-record_1.partial"
+    (source / expected).write_bytes(b"part of the recording")
+    abandoned = destination / "nested/.u19-transfer-z9_p1a2b.partial"
+    abandoned.write_bytes(b"interrupted write")
+    job.update(status="Copying")
+    store.save([job])
+
+    assert transfer.run_pending(store, lambda *a: None, threading.Event()) == 0
+    assert not abandoned.exists()
+    assert (destination / expected).read_bytes() == b"part of the recording"
+    assert store.read()[0]["status"] == "Complete"
+
+
+def test_same_folder_can_be_queued_after_completion(queued, tmp_path):
+    store, job = queued
+    source = Path(job["source"])
+    root = tmp_path / "incoming"
+    with pytest.raises(ValueError, match="already queued"):
+        store.enqueue(source, root, "imaging", 0)
+    assert transfer.run_pending(store, lambda *a: None, threading.Event()) == 0
+
+    (source / "added.bin").write_bytes(b"new recording data")
+    second = store.enqueue(source, root, "imaging", 0)
+    assert second["destination"] != job["destination"]
+    assert transfer.run_pending(store, lambda *a: None, threading.Event()) == 0
+    assert [entry["status"] for entry in store.read()] == ["Complete", "Complete"]
+    assert (Path(second["destination"]) / "added.bin").is_file()
+    assert not (Path(job["destination"]) / "added.bin").exists()

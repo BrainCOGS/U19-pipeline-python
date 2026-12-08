@@ -12,6 +12,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import socket
 import sys
 import tempfile
@@ -52,6 +53,10 @@ from .recording_options import (
     matching_sessions,
 )
 from . import __version__
+
+
+FINISHED_TRANSFER_STATUSES = ("Complete", "Local deleted", "Cancelled")
+COPY_PARTIAL_NAME = re.compile(r"\.u19-transfer-[a-z0-9_]{8}\.partial")
 
 
 def now():
@@ -124,7 +129,9 @@ class Store:
         try:
             jobs = self.read()
             if any(
-                j["source"] == str(source) and j["status"] != "Cancelled" for j in jobs
+                j["source"] == str(source)
+                and j["status"] not in FINISHED_TRANSFER_STATUSES
+                for j in jobs
             ):
                 raise ValueError(
                     "This folder is already queued. Use Run pending to retry it."
@@ -207,9 +214,17 @@ def copy_job(job, report, stop, delay=0):
     if time.time() - newest < job["quiet_minutes"] * 60:
         return False, "Waiting for folder quiet period"
     if destination.exists():
-        inventory(
-            destination, allow_empty=True
-        )  # reject existing links before any writes
+        existing = inventory(destination, allow_empty=True)
+        expected_paths = {Path(relative) for relative in before}
+        for relative in map(Path, existing):
+            # A killed copier may leave its temporary file in the recording tree.
+            if (
+                COPY_PARTIAL_NAME.fullmatch(relative.name)
+                and relative not in expected_paths
+            ):
+                partial = destination / relative
+                reject_linked_ancestors(partial)
+                partial.unlink(missing_ok=True)
     destination.mkdir(parents=True, exist_ok=True)
     total = sum(size for size, _ in before.values())
     copied = 0
@@ -287,7 +302,7 @@ def run_pending(store, report, stop, delay=0):
         jobs = store.read()
         errors = 0
         for job in jobs:
-            if job["status"] in ("Complete", "Local deleted") or stop.is_set():
+            if job["status"] in FINISHED_TRANSFER_STATUSES or stop.is_set():
                 continue
             job.update(status="Copying", message="Checking source")
             store.save(jobs)
