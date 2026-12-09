@@ -7,7 +7,10 @@ import subprocess
 import re
 import os
 import sys
+import contextlib
 import copy
+import shutil
+import tempfile
 import traceback
 from skimage.measure import EllipseModel
 from skimage.draw import ellipse_perimeter
@@ -169,14 +172,16 @@ class PupillometryProcessingHandler:
             PupillometryProcessingHandler.pupillometry_slurm_filename,
         ).as_posix()
 
-        status = PupillometryProcessingHandler.transfer_pupillometry_slurm_file(
-            slurm_file_local_path, slurm_destination
+        status, error_message = (
+            PupillometryProcessingHandler.transfer_pupillometry_slurm_file(
+                slurm_file_local_path, slurm_destination
+            )
         )
 
         print(status)
         print(slurm_destination)
 
-        return status, slurm_destination
+        return status, slurm_destination, error_message
 
     @staticmethod
     def queue_pupillometry_slurm_file(
@@ -233,16 +238,49 @@ class PupillometryProcessingHandler:
     @staticmethod
     def transfer_pupillometry_slurm_file(slurm_file_local_path, slurm_destination):
         """
-        Create scp command from cluster directories and local slurm file
+        Copy the local slurm file to where spock reads it (on cup)
+        The copy goes to a temporary file next to the destination, which is then
+        renamed over it. A rename needs write permission on the directory only, so
+        it still works when the old file belongs to another user (a git pull on the
+        cup checkout once left it owned by someone else, mode 644, and cp failed).
+        Returns:
+        status        (int) = config.system_process['SUCCESS'] or ['ERROR']
+        error_message (str) = why the copy failed ('' on success)
         """
 
-        print("cp", slurm_file_local_path, slurm_destination)
+        print("copy", slurm_file_local_path, slurm_destination)
 
-        print(["cp", slurm_file_local_path, slurm_destination])
+        destination = pathlib.Path(slurm_destination)
+        temporary_path = None
+        try:
+            descriptor, temporary_path = tempfile.mkstemp(
+                dir=destination.parent, prefix="." + destination.name + "."
+            )
+            with (
+                os.fdopen(descriptor, "wb") as temporary_file,
+                open(slurm_file_local_path, "rb") as local_file,
+            ):
+                shutil.copyfileobj(local_file, temporary_file)
+            # Keep it writable by the group, as the other files on cup are
+            with contextlib.suppress(OSError):
+                os.chmod(temporary_path, 0o664)
+            os.replace(temporary_path, destination)
+        except OSError as e:
+            if temporary_path is not None:
+                with contextlib.suppress(OSError):
+                    os.remove(temporary_path)
+            error_message = (
+                "Copy of "
+                + str(slurm_file_local_path)
+                + " to "
+                + str(slurm_destination)
+                + " failed: "
+                + str(e)
+            )
+            print(error_message)
+            return config.system_process["ERROR"], error_message
 
-        p = subprocess.Popen(["cp", slurm_file_local_path, slurm_destination])
-        transfer_status = p.wait()
-        return transfer_status
+        return config.system_process["SUCCESS"], ""
 
     @staticmethod
     def getPupilDiameter(analyzedVideoDataPath):
@@ -370,8 +408,8 @@ class PupillometryProcessingHandler:
                 output_dir.mkdir(parents=True, exist_ok=True)
 
             # Generate slurm file and transfer it to spock
-            status, slurm_filepath = PupillometryProcessingHandler.generate_slurm_file(
-                videoPath
+            status, slurm_filepath, error_message = (
+                PupillometryProcessingHandler.generate_slurm_file(videoPath)
             )
             print("slurm_filepath", slurm_filepath)
 
@@ -381,6 +419,7 @@ class PupillometryProcessingHandler:
                 update_value_dict["error_info"]["error_message"] = (
                     "Error while generating/transfering pupillometry slurm file"
                 )
+                update_value_dict["error_info"]["error_exception"] = error_message
                 pupillometry.PupillometrySessionModelData.update1(key_insert)
 
                 slack_utils.send_slack_error_pupillometry_notification(
@@ -412,6 +451,7 @@ class PupillometryProcessingHandler:
                 update_value_dict["error_info"]["error_message"] = (
                     "Error to queue pupillometry slurm file"
                 )
+                update_value_dict["error_info"]["error_exception"] = error_message
                 pupillometry.PupillometrySessionModelData.update1(key_insert)
 
                 slack_utils.send_slack_error_pupillometry_notification(
