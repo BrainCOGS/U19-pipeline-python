@@ -18,6 +18,7 @@ import os
 import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pandas as pd
 
@@ -31,6 +32,8 @@ except Exception as e:  # pragma: no cover - only happens when package not avail
     sys.exit(1)
 
 logger = logging.getLogger("rig_maintenance")
+
+SLACK_WEBHOOK_NAME = "rigs_issues_and_troubleshooting"
 
 
 def setup_logging():
@@ -85,20 +88,27 @@ def get_slack_webhook():
     """
     Get the Slack webhook URL for rig issues and troubleshooting.
 
+    Database errors propagate, so an outage is not mistaken for a missing
+    webhook.
+
     Returns:
-        str or None: Webhook URL if found, None otherwise
+        str or None: Webhook URL if found, None if no such webhook exists
     """
-    try:
-        slack_configuration_dictionary = {
-            "webhook_name": "rigs_issues_and_troubleshooting"
-        }
-        webhook_url = (lab.SlackWebhooks & slack_configuration_dictionary).fetch1(
-            "webhook_url"
-        )
-        return webhook_url
-    except Exception as e:
-        logger.warning(f"Failed to get Slack webhook: {e}")
+    webhook_urls = (lab.SlackWebhooks & {"webhook_name": SLACK_WEBHOOK_NAME}).fetch(
+        "webhook_url"
+    )
+    if len(webhook_urls) == 0:
         return None
+    return webhook_urls[0]
+
+
+def redact_webhook(text, webhook_url):
+    """Remove the webhook URL, and its secret path, from an error message."""
+    path = urlsplit(webhook_url).path
+    for secret in (webhook_url, path if len(path) > 1 else None):
+        if secret:
+            text = text.replace(secret, "<webhook>")
+    return text
 
 
 def create_slack_message(overdue_items, current_date):
@@ -128,22 +138,25 @@ def create_slack_message(overdue_items, current_date):
         }
         return message
 
-    # Split into overdue vs upcoming items based on status
-    overdue_list = [item for item in overdue_items if item.get("status") == "OVERDUE"]
-    upcoming_list = [item for item in overdue_items if item.get("status") == "UPCOMING"]
+    def rigs_with_status(status):
+        return {
+            item["location"] for item in overdue_items if item.get("status") == status
+        }
 
-    rigs_overdue = {item["location"] for item in overdue_list}
-    rigs_upcoming = {item["location"] for item in upcoming_list}
-    rigs_with_issues = sorted(rigs_overdue | rigs_upcoming)
+    def bullet_list(rigs):
+        return "\n".join(f"• {loc}" for loc in sorted(rigs)) or "• None"
 
-    overdue_lines = "\n".join(f"• {loc}" for loc in sorted(rigs_overdue)) or "• None"
-    upcoming_lines = "\n".join(f"• {loc}" for loc in sorted(rigs_upcoming)) or "• None"
+    rigs_overdue = rigs_with_status("OVERDUE")
+    rigs_upcoming = rigs_with_status("UPCOMING")
+    rigs_no_record = rigs_with_status("NO_RECORD")
+    rigs_with_issues = rigs_overdue | rigs_upcoming | rigs_no_record
 
     text = (
         f"⚠️ *Rig Maintenance Alert* - {current_date}\n\n"
-        f"*Overdue maintenance* rigs ({len(rigs_overdue)}):\n{overdue_lines}\n\n"
-        f"*Upcoming maintenance within warning window* rigs ({len(rigs_upcoming)}):\n{upcoming_lines}\n\n"
-        "For full details of overdue and upcoming items per rig, please visit "
+        f"*Overdue maintenance* rigs ({len(rigs_overdue)}):\n{bullet_list(rigs_overdue)}\n\n"
+        f"*Upcoming maintenance within warning window* rigs ({len(rigs_upcoming)}):\n{bullet_list(rigs_upcoming)}\n\n"
+        f"*Maintenance never recorded* rigs ({len(rigs_no_record)}):\n{bullet_list(rigs_no_record)}\n\n"
+        "For full details of overdue, upcoming and unrecorded items per rig, please visit "
         "<https://braincogs-webgui.pni.princeton.edu/rig_maintenance|the rig maintenance web page>."
     )
 
@@ -158,7 +171,10 @@ def create_slack_message(overdue_items, current_date):
     ]
 
     message = {
-        "text": f"Rig Maintenance Alert - {len(rigs_with_issues)} rigs have overdue or upcoming maintenance",
+        "text": (
+            f"Rig Maintenance Alert - {len(rigs_with_issues)} rigs have overdue, "
+            "upcoming or unrecorded maintenance"
+        ),
         "blocks": blocks,
     }
 
@@ -178,16 +194,24 @@ def send_slack_notification(overdue_items, current_date):
     """
     webhook_url = get_slack_webhook()
     if not webhook_url:
-        logger.error("No Slack webhook found - skipping notification")
+        logger.error(
+            f"No webhook named {SLACK_WEBHOOK_NAME!r} in lab.SlackWebhooks"
+            " - skipping notification"
+        )
         return False
 
+    message = create_slack_message(overdue_items, current_date)
+    # Log the message payload for debugging
+    logger.debug("Slack payload: %s", json.dumps(message, default=str))
     try:
-        message = create_slack_message(overdue_items, current_date)
-        # Log the message payload for debugging
-        logger.debug("Slack payload: %s", json.dumps(message, default=str))
         su.send_slack_notification(webhook_url, message)
     except Exception as e:
-        logger.exception(f"❌ Failed to prepare/send Slack notification: {e}")
+        # No traceback: requests puts the webhook URL (a secret) in its errors.
+        logger.error(
+            "❌ Failed to send Slack notification: %s: %s",
+            type(e).__name__,
+            redact_webhook(str(e), webhook_url),
+        )
         return False
     return True
 
