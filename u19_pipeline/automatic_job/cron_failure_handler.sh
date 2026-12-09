@@ -5,6 +5,8 @@
 # errexit: a harmless nonzero status in them (e.g. `killall ssh-agent` with no
 # agent running) would abort the job. Wrap them in cron_failure_pause and
 # cron_failure_resume.
+#
+# Wrappers pull with cron_git_pull, not a bare `git pull --autostash`.
 CRON_FAILURE_CONDA_ENV="U19-pipeline_python_env3"
 CRON_FAILURE_DATAJOINT_PIN="datajoint==0.14.10"
 
@@ -44,6 +46,36 @@ cron_failure_report() {
     "${python_cmd[@]}" "$CRON_FAILURE_HELPER_DIR/cron_failure_notification.py" "$CRON_JOB_NAME" "$status" "$command" || \
         printf 'Failed to send cron failure notification for %s\n' "$CRON_JOB_NAME" >&2
     exit "$status"
+}
+
+cron_failure_warn() {
+    # Report a problem that doesn't stop the job (Slack shows a warning).
+    local message=$1
+    printf 'Cron job %s warning: %s\n' "$CRON_JOB_NAME" "$message" >&2
+    local -a python_cmd
+    mapfile -t python_cmd < <(cron_failure_python)
+    "${python_cmd[@]}" "$CRON_FAILURE_HELPER_DIR/cron_failure_notification.py" "$CRON_JOB_NAME" warning "$message" || \
+        printf 'Failed to send cron warning for %s\n' "$CRON_JOB_NAME" >&2
+    return 0
+}
+
+cron_git_pull() {
+    # Pull the checkout in the current directory, keeping local edits
+    # (--autostash). A failed pull is a warning: the job runs on the code that
+    # is checked out. When a stashed edit clashes with upstream, git leaves
+    # conflict markers and still exits 0, so conflicted files are put back to
+    # the pulled version (the edit stays in `git stash list`) and it is reported.
+    local conflicted
+    if ! git pull --autostash; then
+        cron_failure_warn "git pull --autostash in $PWD failed; the job runs on the checked-out code"
+        return 0
+    fi
+    conflicted=$(git diff --name-only --diff-filter=U)
+    if [ -n "$conflicted" ]; then
+        git diff -z --name-only --diff-filter=U | xargs -0 git checkout HEAD --
+        git reset -q
+        cron_failure_warn "git pull --autostash in $PWD: local edits to $(echo $conflicted) conflicted with upstream; reset to upstream, the edits are kept in git stash"
+    fi
 }
 
 cron_failure_pause() {

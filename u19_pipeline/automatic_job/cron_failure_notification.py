@@ -40,10 +40,17 @@ def main(job, status, command):
     webhook = os.environ.get("DEV_NOTIFICATIONS_WEBHOOK")
     if not webhook:
         webhook = lookup_webhook()
-    message = (
-        f":rotating_light: Cron job *{job}* failed on {socket.gethostname()} "
-        f"(exit {status}).\nCommand: `{command}`\nSee the cron log for details."
-    )
+    if status == "warning":
+        # A problem that doesn't stop the job (cron_failure_warn).
+        message = (
+            f":warning: Cron job *{job}* on {socket.gethostname()}: {command}\n"
+            "The job continues. See the cron log for details."
+        )
+    else:
+        message = (
+            f":rotating_light: Cron job *{job}* failed on {socket.gethostname()} "
+            f"(exit {status}).\nCommand: `{command}`\nSee the cron log for details."
+        )
     request = Request(
         webhook,
         data=json.dumps({"text": message}).encode(),

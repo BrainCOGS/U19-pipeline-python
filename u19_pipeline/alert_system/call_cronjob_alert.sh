@@ -15,5 +15,5 @@ source /home/u19prod@pu.win.princeton.edu/.bash_profile
 conda activate U19-pipeline_python_env3
 cron_failure_resume
 cd "/home/u19prod@pu.win.princeton.edu/Datajoint_projs/U19-pipeline_python/"
-git pull --autostash
+cron_git_pull
 python ./u19_pipeline/alert_system/cronjob_alert.py
