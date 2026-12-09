@@ -172,11 +172,14 @@ def send_slack_notification(overdue_items, current_date):
     Args:
         overdue_items (list): List of overdue maintenance items
         current_date (date): Current date
+
+    Returns:
+        bool: True if the notification was sent, False otherwise
     """
     webhook_url = get_slack_webhook()
     if not webhook_url:
-        logger.warning("No Slack webhook found - skipping notification")
-        return
+        logger.error("No Slack webhook found - skipping notification")
+        return False
 
     try:
         message = create_slack_message(overdue_items, current_date)
@@ -185,6 +188,8 @@ def send_slack_notification(overdue_items, current_date):
         su.send_slack_notification(webhook_url, message)
     except Exception as e:
         logger.exception(f"❌ Failed to prepare/send Slack notification: {e}")
+        return False
+    return True
 
 
 def check_overdue_maintenance():
@@ -586,8 +591,6 @@ def main():
         ]
         print(records)
 
-        records = records[["Location", "Maintenance Type", "Status"]]
-
         # for loc in records["Location"].unique():
         #     table_blocks = dataframe_to_slack_table_blocks(records[records["Location"] == loc], chunk_size=100)
         #     payload = {"blocks": table_blocks}
@@ -632,13 +635,12 @@ def main():
 
         # Send Slack notification with summary only
         current_date = datetime.now().date()
-        send_slack_notification(overdue_items, current_date)
+        sent = send_slack_notification(overdue_items, current_date)
 
-        # Exit with error code if there are overdue items
-        if overdue_items:
-            sys.exit(1)
-        else:
-            sys.exit(0)
+        # Overdue items are the expected output, not a failure: the cron
+        # wrapper reports any non-zero exit as a failed job. Fail only when
+        # the alert did not reach Slack.
+        sys.exit(0 if sent else 1)
 
     except Exception as e:
         logger.exception(f"❌ Error during maintenance check: {e}")
