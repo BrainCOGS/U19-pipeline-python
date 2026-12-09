@@ -26,10 +26,17 @@ def shadow_prediction(job_id, raw_path, root, config_path=None):
         estimate, warnings = Slurmise(config_path).raw_predict(
             JobData(job_name="ephys", numerics={"size_gib": size_gib})
         )
-        print("slurmise_ephys " + json.dumps({
-            "job_id": int(job_id), "size_gib": size_gib,
-            "memory_mb": estimate.memory, "runtime_minutes": estimate.runtime,
-            "warnings": warnings,
-        }))
+        print(
+            "slurmise_ephys "
+            + json.dumps(
+                {
+                    "job_id": int(job_id),
+                    "size_gib": size_gib,
+                    "memory_mb": estimate.memory,
+                    "runtime_minutes": estimate.runtime,
+                    "warnings": warnings,
+                }
+            )
+        )
     except Exception as exc:
         print(f"slurmise_ephys job_id={job_id} prediction unavailable: {exc}")

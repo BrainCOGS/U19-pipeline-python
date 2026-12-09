@@ -5,7 +5,9 @@ import types
 from u19_pipeline.automatic_job.slurmise_ephys import shadow_prediction
 
 
-def test_shadow_prediction_logs_size_without_changing_submission(tmp_path, monkeypatch, capsys):
+def test_shadow_prediction_logs_size_without_changing_submission(
+    tmp_path, monkeypatch, capsys
+):
     folder = tmp_path / "electrophysiology" / "probe"
     folder.mkdir(parents=True)
     (folder / "recording.ap.bin").write_bytes(b"1234")

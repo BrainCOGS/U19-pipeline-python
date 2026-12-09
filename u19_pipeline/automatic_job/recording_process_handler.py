@@ -389,7 +389,8 @@ class RecProcessHandler:
                 from u19_pipeline.automatic_job.slurmise_ephys import shadow_prediction
 
                 shadow_prediction(
-                    rec_series["job_id"], rec_series["recording_process_pre_path"],
+                    rec_series["job_id"],
+                    rec_series["recording_process_pre_path"],
                     ft.cluster_vars["spock"]["root_data_dir_globus"],
                 )
 
