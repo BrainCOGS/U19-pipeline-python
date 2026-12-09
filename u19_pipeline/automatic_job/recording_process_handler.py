@@ -381,6 +381,19 @@ class RecProcessHandler:
         if rec_series["program_selection_params"]["local_or_cluster"] == "cluster":
             print("lets transfer slum file ..............xxxxxxxx............")
 
+            # Optional shadow estimate: never alters the submitted resources.
+            if (
+                rec_series["recording_modality"] == "electrophysiology"
+                and rec_series["program_selection_params"]["process_cluster"] == "spock"
+            ):
+                from u19_pipeline.automatic_job.slurmise_ephys import shadow_prediction
+
+                shadow_prediction(
+                    rec_series["job_id"],
+                    rec_series["recording_process_pre_path"],
+                    ft.cluster_vars["spock"]["root_data_dir_globus"],
+                )
+
             # Create and transfer slurm file
             if status == config.system_process["SUCCESS"]:
                 try:
