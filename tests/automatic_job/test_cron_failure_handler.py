@@ -5,6 +5,7 @@ one and python/git/conda replaced by stubs.
 """
 
 import importlib.util
+import json
 from pathlib import Path
 import re
 import shutil
@@ -230,3 +231,159 @@ def test_lookup_webhook_needs_only_datajoint(notification, monkeypatch, rows):
             ("dev_notifications",),
         )
     ]
+
+
+# git pull --autostash keeps local edits on the prod checkout across pulls. When
+# a stashed edit clashes with upstream, git leaves conflict markers and still
+# exits 0 (#239), so cron_git_pull puts conflicted files back to the pulled
+# version, keeps the edit in the stash and sends a warning.
+PULLING_WRAPPERS = [
+    p
+    for p in WRAPPERS
+    if "git pull" in p.read_text() or "cron_git_pull" in p.read_text()
+]
+GIT_ENV = {
+    "GIT_AUTHOR_NAME": "t",
+    "GIT_AUTHOR_EMAIL": "t@t",
+    "GIT_COMMITTER_NAME": "t",
+    "GIT_COMMITTER_EMAIL": "t@t",
+    "GIT_CONFIG_GLOBAL": "/dev/null",
+    "GIT_CONFIG_NOSYSTEM": "1",
+}
+
+
+def _git(cwd, *args):
+    subprocess.run(
+        ["git", *args],
+        cwd=cwd,
+        env={"PATH": "/usr/bin:/bin", **GIT_ENV},
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+
+@pytest.fixture
+def checkout(tmp_path):
+    """A clone one commit behind its upstream, which changed line 1 of f.py."""
+    if shutil.which("git") is None:
+        pytest.skip("needs git")
+    upstream = tmp_path / "upstream"
+    upstream.mkdir()
+    _git(upstream, "init", "-q", "-b", "master")
+    (upstream / "f.py").write_text("l1\nl2\nl3\nl4\nl5\n")
+    (upstream / "g.py").write_text("g\n")
+    _git(upstream, "add", ".")
+    _git(upstream, "commit", "-qm", "1")
+    clone = tmp_path / "clone"
+    _git(tmp_path, "clone", "-q", str(upstream), str(clone))
+    (upstream / "f.py").write_text("UP\nl2\nl3\nl4\nl5\n")
+    _git(upstream, "commit", "-qam", "2")
+    return clone
+
+
+def run_pull(checkout, prod):
+    result = subprocess.run(
+        [
+            "bash",
+            "-c",
+            f'source "{HANDLER}"; cd "{checkout}"; cron_git_pull; echo after-pull',
+        ],
+        env={**prod.env, **GIT_ENV, "PATH": "/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    calls = prod.log.read_text().splitlines() if prod.log.exists() else []
+    return result, [c for c in calls if c.startswith("notify")]
+
+
+def stash_count(checkout):
+    out = subprocess.run(
+        ["git", "stash", "list"],
+        cwd=checkout,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return len(out.stdout.splitlines())
+
+
+def test_git_pull_keeps_local_edits(checkout, prod):
+    (checkout / "f.py").write_text("l1\nl2\nl3\nl4\nLOCAL\n")
+    result, notify = run_pull(checkout, prod)
+    assert result.returncode == 0, result.stderr
+    assert "after-pull" in result.stdout
+    assert (checkout / "f.py").read_text() == "UP\nl2\nl3\nl4\nLOCAL\n"
+    assert notify == []
+
+
+def test_git_pull_restores_autostash_conflicts(checkout, prod):
+    (checkout / "f.py").write_text("LOCAL\nl2\nl3\nl4\nl5\n")
+    (checkout / "g.py").write_text("g local\n")
+    result, notify = run_pull(checkout, prod)
+    assert result.returncode == 0, result.stderr
+    assert "after-pull" in result.stdout
+    assert (checkout / "f.py").read_text() == "UP\nl2\nl3\nl4\nl5\n"
+    assert (checkout / "g.py").read_text() == "g local\n"
+    assert stash_count(checkout) == 1
+    status = subprocess.run(
+        ["git", "status", "--porcelain"],
+        cwd=checkout,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert status.stdout.splitlines() == [" M g.py"]
+    assert len(notify) == 1, notify
+    assert "warning" in notify[0] and "f.py" in notify[0]
+
+
+def test_git_pull_failure_is_a_warning(checkout, prod):
+    _git(checkout, "remote", "set-url", "origin", str(checkout.parent / "missing"))
+    result, notify = run_pull(checkout, prod)
+    assert result.returncode == 0, result.stderr
+    assert "after-pull" in result.stdout
+    assert len(notify) == 1, notify
+    assert "warning" in notify[0]
+
+
+@pytest.mark.parametrize("wrapper", PULLING_WRAPPERS, ids=lambda p: p.name)
+def test_wrapper_runs_job_when_pull_fails(wrapper, prod):
+    _stub(
+        prod.bin / "git",
+        'echo "git $*" >> "$STUB_LOG"; [ "$1" = pull ] && exit 1; exit 0',
+    )
+    result, calls = run_wrapper(wrapper, prod)
+    assert result.returncode == 0, result.stderr
+    assert any(c.startswith("python ") for c in calls), calls
+    notify = [c for c in calls if c.startswith("notify")]
+    assert len(notify) == 1 and "warning" in notify[0], calls
+
+
+def test_pulling_wrappers_found():
+    assert len(PULLING_WRAPPERS) == 4
+
+
+def test_warning_message(notification, monkeypatch):
+    sent = []
+
+    class Response:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setenv("DEV_NOTIFICATIONS_WEBHOOK", "https://hooks.example/x")
+    monkeypatch.setattr(
+        notification, "urlopen", lambda req, timeout: sent.append(req) or Response()
+    )
+    notification.main("call_x.sh", "warning", "git pull in /repo")
+    text = json.loads(sent[0].data)["text"]
+    assert text.startswith(":warning:")
+    assert "failed" not in text
+    assert "git pull in /repo" in text
