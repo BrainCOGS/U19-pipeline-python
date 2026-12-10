@@ -36,7 +36,7 @@ STUBBED_MODULES = (
 def _import_handler():
     element_interface = types.ModuleType("element_interface")
     element_interface_utils = types.ModuleType("element_interface.utils")
-    element_interface_utils.dict_to_uuid = lambda d: None
+    vars(element_interface_utils).update(dict_to_uuid=lambda d: None)
     stubs = {
         "element_interface": element_interface,
         "element_interface.utils": element_interface_utils,

@@ -41,7 +41,9 @@ def sc(monkeypatch):
     custom.pop("spock_imaging_env", None)
     monkeypatch.setitem(dj.config, "custom", custom)
     params_config = types.ModuleType("params_config")
-    params_config.system_process = {"COMPLETED": 1, "SUCCESS": 0, "ERROR": -1}
+    vars(params_config).update(
+        system_process={"COMPLETED": 1, "SUCCESS": 0, "ERROR": -1}
+    )
     monkeypatch.setitem(
         sys.modules, "u19_pipeline.automatic_job.params_config", params_config
     )
