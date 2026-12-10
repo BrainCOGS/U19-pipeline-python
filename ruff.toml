@@ -27,6 +27,7 @@ extend-select = [
     "SIM",  # flake8-simplify
     "UP",   # pyupgrade
     "C4",   # flake8-comprehensions
+    "PGH003", # bare `# type: ignore`: name the rule (see "Type checking" in AGENTS.md)
 ]
 
 ignore = [
