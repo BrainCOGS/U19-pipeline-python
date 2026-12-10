@@ -17,7 +17,6 @@ def is_this_spock():
     isSpock = False
 
     p = subprocess.Popen("hostname", stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    p.wait()
 
     stdout, stderr = p.communicate()
     if p.returncode == 0:

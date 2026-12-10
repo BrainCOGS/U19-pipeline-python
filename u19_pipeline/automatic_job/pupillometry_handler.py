@@ -212,7 +212,6 @@ class PupillometryProcessingHandler:
         print(command)
         p = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         # p = os.popen(command_new).read()
-        p.wait()
         stdout, stderr = p.communicate()
 
         print(p.returncode)
