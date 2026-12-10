@@ -23,7 +23,8 @@ dependencies = [
     "scipy",
     "tables>=3.8",
     "astropy>=6.0",
-    "openpyxl"
+    "openpyxl",
+    "requests>=2.34.2",
 ]
 requires-python = ">=3.12"
 
@@ -70,6 +71,7 @@ dev = [
     "ipykernel>=6.29.5",
     "pytest>=9.1.1",
     "ruff>=0.9.10",
+    "ty>=0.0.110",
 ]
 
 [tool.pytest.ini_options]
@@ -94,13 +96,11 @@ filterwarnings = [
 ]
 
 [tool.uv]
-exclude-newer = "14 days"
-# Exempt from the cooldown: datajoint 0.14.10 (drops pkg_resources) and the
-# pyjwt 2.15 / werkzeug 3.1.9 security fixes.
-# To take a security fix that is still inside the window, add a dated cutoff for
-# that package here and drop it once the release is older than the window: a
-# leftover date holds the package back and blocks later fixes.
-exclude-newer-package = { datajoint = "0 days", pyjwt = "0 days", werkzeug = "0 days" }
+exclude-newer = "7 days"
+# To take a security fix that is still inside the window, exempt that package
+# with a dated cutoff, e.g. `exclude-newer-package = { pyjwt = "2026-12-01" }`,
+# and drop it once the release is older than the window: a leftover date holds
+# the package back and blocks later fixes.
 # `uv audit` is still behind a preview flag. Declaring it here lets CI and
 # local runs call `uv audit` without `--preview-features audit-command`.
 preview-features = ["audit-command"]

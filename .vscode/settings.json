@@ -1,0 +1,15 @@
+{
+  // ty is the language server (see "Type checking" in AGENTS.md). Turn off the
+  // Python extension's server (Pylance) so only one runs, even when user
+  // settings choose Pylance. Shared settings only: keep personal ones in your
+  // user settings.
+  "python.languageServer": "None",
+  // The uv environment: `uv sync` creates it. ty reads ty.toml from the root.
+  "python.defaultInterpreterPath": "${workspaceFolder}/.venv/bin/python",
+  // Run the ty pinned in uv.lock from that environment, not the extension's
+  // bundled copy, so the editor and `uv run ty check` agree.
+  "ty.importStrategy": "fromEnvironment",
+  "[python]": {
+    "editor.defaultFormatter": "charliermarsh.ruff"
+  }
+}

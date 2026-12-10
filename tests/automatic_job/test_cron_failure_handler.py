@@ -181,9 +181,9 @@ def test_webhook_in_environment_needs_no_datajoint(prod):
 
 def test_datajoint_pin_matches_pyproject():
     pyproject = (REPO / "pyproject.toml").read_text()
-    pin = re.search(r'CRON_FAILURE_DATAJOINT_PIN="([^"]+)"', HANDLER.read_text()).group(
-        1
-    )
+    match = re.search(r'CRON_FAILURE_DATAJOINT_PIN="([^"]+)"', HANDLER.read_text())
+    assert match is not None, "CRON_FAILURE_DATAJOINT_PIN not found in the handler"
+    pin = match.group(1)
     assert f'"{pin}"' in pyproject
 
 
@@ -192,6 +192,7 @@ def notification(monkeypatch):
     spec = importlib.util.spec_from_file_location(
         "cron_failure_notification", HANDLER_DIR / "cron_failure_notification.py"
     )
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     monkeypatch.chdir(REPO)  # lookup_webhook changes directory
