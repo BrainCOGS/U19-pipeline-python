@@ -52,7 +52,9 @@ def _import_handler():
     loaded_before = set(sys.modules)
     sys.modules.update(stubs)
     try:
-        return importlib.import_module("u19_pipeline.automatic_job.pupillometry_handler")
+        return importlib.import_module(
+            "u19_pipeline.automatic_job.pupillometry_handler"
+        )
     finally:
         dj.config["custom"] = saved_custom
         for name in set(sys.modules) - loaded_before:
@@ -111,7 +113,11 @@ def queue_env(tmp_path, dirs, monkeypatch):
 
     # Patch the handler's own references: if another test imported the real
     # modules first, the handler is bound to those and not to the import stubs.
-    acquisition, pupillometry, slack = mock.MagicMock(), mock.MagicMock(), mock.MagicMock()
+    acquisition, pupillometry, slack = (
+        mock.MagicMock(),
+        mock.MagicMock(),
+        mock.MagicMock(),
+    )
     monkeypatch.setattr(ph, "acquisition", acquisition)
     monkeypatch.setattr(ph, "pupillometry", pupillometry)
     monkeypatch.setattr(ph, "slack_utils", slack)
