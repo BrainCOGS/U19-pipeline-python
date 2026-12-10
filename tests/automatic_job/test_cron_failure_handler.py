@@ -94,6 +94,63 @@ def test_wrappers_found():
     assert len(WRAPPERS) >= 9
 
 
+# Every cron wrapper in the package, whether or not it uses the failure handler.
+ALL_WRAPPERS = sorted((REPO / "u19_pipeline").rglob("call_*.sh"))
+
+
+def test_all_wrappers_found():
+    assert len(ALL_WRAPPERS) >= 13
+
+
+# The old-log deletion wrapper is left as it is for now (#258): with the script
+# name fixed it would start deleting logs under ~/log, and with only the handler
+# added it would report its missing script on every run. Strict, so fixing it
+# makes these fail until the mark is removed.
+OLD_LOG_DELETION = "call_cronjob_old_log_deletion.sh"
+ALL_WRAPPER_PARAMS = [
+    pytest.param(
+        p,
+        id=p.name,
+        marks=pytest.mark.xfail(
+            strict=True, reason="old-log deletion left off for now, see #258"
+        ),
+    )
+    if p.name == OLD_LOG_DELETION
+    else pytest.param(p, id=p.name)
+    for p in ALL_WRAPPERS
+]
+
+
+@pytest.mark.parametrize("wrapper", ALL_WRAPPER_PARAMS)
+def test_every_wrapper_reports_failures(wrapper):
+    """A wrapper without the handler fails with nothing but a line in its log."""
+    assert wrapper in WRAPPERS, (
+        f"{wrapper.name} doesn't source cron_failure_handler.sh, so its failures go unreported"
+    )
+
+
+@pytest.mark.parametrize("wrapper", ALL_WRAPPER_PARAMS)
+def test_wrapper_runs_a_script_that_exists(wrapper):
+    """The wrappers cd to the repository root, then run a script or module from it.
+
+    call_cronjob_old_log_deletion.sh ran cronjob_olg_log_deletion.py, which doesn't
+    exist, so the job failed on every run.
+    """
+    text = wrapper.read_text()
+    scripts = re.findall(r"^python (?!-m )(\S+)", text, flags=re.MULTILINE)
+    modules = re.findall(r"^python -m (\S+)", text, flags=re.MULTILINE)
+    assert scripts or modules, wrapper.name
+    for script in scripts:
+        assert (REPO / script).is_file(), (
+            f"{wrapper.name} runs {script}, which doesn't exist"
+        )
+    for module in modules:
+        path = REPO / module.replace(".", "/")
+        assert path.with_suffix(".py").is_file() or (path / "__main__.py").is_file(), (
+            f"{wrapper.name} runs module {module}, which doesn't exist"
+        )
+
+
 @pytest.mark.parametrize("wrapper", WRAPPERS, ids=lambda p: p.name)
 def test_startup_file_errors_are_not_job_failures(wrapper, prod):
     """A nonzero status inside .bashrc must not abort the job or report a failure."""
