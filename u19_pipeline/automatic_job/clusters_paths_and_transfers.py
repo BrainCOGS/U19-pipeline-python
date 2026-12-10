@@ -4,6 +4,7 @@ import subprocess
 import json
 import re
 import os
+import shlex
 import time
 
 from datetime import datetime
@@ -19,6 +20,28 @@ from u19_pipeline.utils.file_utils import (
 
 # Log files of cluster jobs are named after the job id
 default_log_filename = "job_id_%s.log"
+
+# A dropped connection or a stuck cluster filesystem can leave ssh, scp or globus
+# running forever. The automatic job runs under `flock -n`, so one hung call would
+# block every later run without an alert: every remote call has a timeout.
+remote_timeout_s = 10 * 60
+# rm -R and find over a cluster data directory can take a while
+remote_long_timeout_s = 60 * 60
+# Fail instead of stopping at a password or host key prompt, and notice a dead
+# connection instead of waiting on it
+ssh_options = [
+    "-o", "BatchMode=yes",
+    "-o", "ConnectTimeout=60",
+    "-o", "ServerAliveInterval=60",
+    "-o", "ServerAliveCountMax=5",
+]  # fmt: skip
+
+
+def ssh_command(this_cluster_vars, remote_command):
+    """The ssh command that runs remote_command (parsed by the remote shell) on a cluster"""
+    host = this_cluster_vars["user"] + "@" + this_cluster_vars["hostname"]
+    return ["ssh", *ssh_options, host, remote_command]
+
 
 # FOR PNI endpoint
 # pni_ep_id = '6ce834d6-ff8a-11e6-bad1-22000b9a448b'
@@ -170,10 +193,17 @@ def run_scp(source, dest):
     returncode (int) = exit code of scp
     stderr     (str) = what scp wrote to stderr (also printed, for the cron log)
     """
-    command = ["scp", "-i", public_key_location, source, dest]
+    command = ["scp", *ssh_options, "-i", public_key_location, source, dest]
     print(command)
 
-    p = subprocess.run(command, stderr=subprocess.PIPE, text=True)
+    try:
+        p = subprocess.run(
+            command, stderr=subprocess.PIPE, text=True, timeout=remote_timeout_s
+        )
+    except subprocess.TimeoutExpired:
+        stderr = f"scp did not finish in {remote_timeout_s} s"
+        print(stderr)
+        return config.system_process["ERROR"], stderr
     stderr = p.stderr.strip()
     if stderr:
         print(stderr)
@@ -231,9 +261,18 @@ def request_globus_transfer(
     print("**********************************")
     print(globus_command)
     print("**********************************")
-    p = subprocess.run(globus_command, capture_output=True)
-    print(p)
     transfer_request = dict()
+    try:
+        p = subprocess.run(
+            globus_command, capture_output=True, timeout=remote_timeout_s
+        )
+    except subprocess.TimeoutExpired:
+        transfer_request["status"] = config.system_process["ERROR"]
+        transfer_request["error_info"] = (
+            f"globus transfer did not answer in {remote_timeout_s} s"
+        )
+        return transfer_request
+    print(p)
     print("p.stderr", p.stderr)
     print("p.stdout", p.stdout)
 
@@ -257,10 +296,19 @@ def request_globus_transfer(
 def request_globus_transfer_status(job_id):
 
     globus_command = ["globus", "task", "show", job_id, "--format", "json"]
-    s = subprocess.run(globus_command, capture_output=True)
+    transfer_request = dict()
+    try:
+        s = subprocess.run(
+            globus_command, capture_output=True, timeout=remote_timeout_s
+        )
+    except subprocess.TimeoutExpired:
+        # No answer doesn't mean the transfer failed: report it as still running,
+        # so the next run asks again
+        print(f"globus task show {job_id} did not answer in {remote_timeout_s} s")
+        transfer_request["status"] = config.system_process["SUCCESS"]
+        return transfer_request
     task_output = json.loads(s.stdout.decode("UTF-8"))
 
-    transfer_request = dict()
     if task_output["status"] == "SUCCEEDED":
         transfer_request["status"] = config.system_process["COMPLETED"]
     elif task_output["status"] in ["PENDING", "RETRYING", "ACTIVE"]:
@@ -468,18 +516,13 @@ def check_directory_exists_cluster(directory, cluster, modality, type_dir="raw")
             cluster_vars[cluster]["processed_data_dir"], modality, directory
         ).as_posix()
 
-    base_command = (
-        "ssh " + this_cluster_vars["user"] + "@" + this_cluster_vars["hostname"] + " "
+    command = ssh_command(
+        this_cluster_vars,
+        f"if [ -d {shlex.quote(final_directory)} ]; then echo 1; else echo 0; fi",
     )
-
-    command = "'if [ -d " + final_directory + " ]; "
-    post_command = """then
-                   echo "1"
-                   else echo "0"
-                   fi'"""
-
-    command = base_command + command + post_command
-    dir_exists = int(subprocess.check_output(command, shell=True).decode().strip())
+    # A timeout raises TimeoutExpired, like a failed ssh raises CalledProcessError
+    output = subprocess.check_output(command, timeout=remote_timeout_s)
+    dir_exists = int(output.decode().strip())
 
     if dir_exists:
         return final_directory
@@ -494,17 +537,15 @@ def delete_directory_cluster(directory, cluster):
 
     this_cluster_vars = get_cluster_vars(cluster)
 
-    command = (
-        "ssh "
-        + this_cluster_vars["user"]
-        + "@"
-        + this_cluster_vars["hostname"]
-        + " 'rm -R "
-        + directory
-        + " '"
-    )
+    command = ssh_command(this_cluster_vars, "rm -R " + shlex.quote(directory))
 
-    p = subprocess.run(command, shell=True)
+    try:
+        p = subprocess.run(command, timeout=remote_long_timeout_s)
+    except subprocess.TimeoutExpired:
+        print(
+            f"rm -R {directory} on {cluster} did not finish in {remote_long_timeout_s} s"
+        )
+        return -1
     output = p.returncode
 
     if output != 0:
@@ -526,7 +567,13 @@ def delete_directory_tiger_globus(modality, raw_rel_path):
     source_fullpath = source_ep + ":" + source_filepath
 
     globus_command = ["globus", "delete", source_fullpath, "--recursive"]
-    p = subprocess.run(globus_command, capture_output=True)
+    try:
+        p = subprocess.run(
+            globus_command, capture_output=True, timeout=remote_timeout_s
+        )
+    except subprocess.TimeoutExpired:
+        print(f"globus delete {source_fullpath} did not answer in {remote_timeout_s} s")
+        return -1
     output = p.returncode
 
     return output
@@ -539,9 +586,6 @@ def delete_empty_data_directory_cluster(cluster, type="raw"):
 
     max_deletion = 10
     this_cluster_vars = get_cluster_vars(cluster)
-    base_command = (
-        "ssh " + this_cluster_vars["user"] + "@" + this_cluster_vars["hostname"] + " "
-    )
 
     # Check base directory to delete
     if type == "raw":
@@ -555,8 +599,18 @@ def delete_empty_data_directory_cluster(cluster, type="raw"):
         deleted_dirs = 0
 
         # List all directories on base (raw/processed) directory
-        command_list_dir = base_command + "find " + filepath + " -type d  -print"
-        p = subprocess.run(command_list_dir, shell=True, capture_output=True)
+        command_list_dir = ssh_command(
+            this_cluster_vars, "find " + shlex.quote(filepath) + " -type d -print"
+        )
+        try:
+            p = subprocess.run(
+                command_list_dir, capture_output=True, timeout=remote_long_timeout_s
+            )
+        except subprocess.TimeoutExpired:
+            print(
+                f"find {filepath} on {cluster} did not finish in {remote_long_timeout_s} s"
+            )
+            break
 
         list_dir = p.stdout.decode()
         list_dir = list_dir.split("\n")
@@ -567,8 +621,14 @@ def delete_empty_data_directory_cluster(cluster, type="raw"):
 
         for dir in list_dir:
             # Check if directory has no files in it (empty)
-            command = base_command + "find " + dir + " -type f | wc -l"
-            num_files = subprocess.check_output(command, shell=True)
+            command = ssh_command(
+                this_cluster_vars, "find " + shlex.quote(dir) + " -type f | wc -l"
+            )
+            try:
+                num_files = subprocess.check_output(command, timeout=remote_timeout_s)
+            except subprocess.TimeoutExpired:
+                print(f"find {dir} on {cluster} did not finish in {remote_timeout_s} s")
+                continue
             num_files = int(num_files.decode().strip())
 
             # If directory empty, delete it

@@ -212,7 +212,16 @@ class PupillometryProcessingHandler:
         print(command)
         p = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         # p = os.popen(command_new).read()
-        stdout, stderr = p.communicate()
+        try:
+            stdout, stderr = p.communicate(timeout=ft.remote_timeout_s)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.communicate()
+            return (
+                config.system_process["ERROR"],
+                id_slurm_job,
+                f"sbatch did not answer in {ft.remote_timeout_s} s",
+            )
 
         print(p.returncode)
         print(stderr)
