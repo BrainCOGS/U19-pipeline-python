@@ -431,7 +431,7 @@ def sbatch(sc, monkeypatch):
         def wait(self):
             return 0
 
-        def communicate(self):
+        def communicate(self, timeout=None):
             return b"Submitted batch job 123\n", b""
 
     monkeypatch.setattr(sc.subprocess, "Popen", Popen)
