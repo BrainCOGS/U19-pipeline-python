@@ -313,15 +313,15 @@ GIT_ENV = {
 }
 
 
-def _git(cwd, *args):
-    subprocess.run(
+def _git(cwd, *args, check=True):
+    return subprocess.run(
         ["git", *args],
         cwd=cwd,
         env={"PATH": "/usr/bin:/bin", **GIT_ENV},
-        check=True,
+        check=check,
         capture_output=True,
         text=True,
-    )
+    ).stdout
 
 
 @pytest.fixture
@@ -343,13 +343,9 @@ def checkout(tmp_path):
     return clone
 
 
-def run_pull(checkout, prod):
+def run_pull(checkout, prod, cmd="cron_git_pull; echo after-pull"):
     result = subprocess.run(
-        [
-            "bash",
-            "-c",
-            f'source "{HANDLER}"; cd "{checkout}"; cron_git_pull; echo after-pull',
-        ],
+        ["bash", "-c", f'source "{HANDLER}"; cd "{checkout}"; {cmd}'],
         env={**prod.env, **GIT_ENV, "PATH": "/usr/bin:/bin"},
         capture_output=True,
         text=True,
@@ -361,14 +357,7 @@ def run_pull(checkout, prod):
 
 
 def stash_count(checkout):
-    out = subprocess.run(
-        ["git", "stash", "list"],
-        cwd=checkout,
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    return len(out.stdout.splitlines())
+    return len(_git(checkout, "stash", "list").splitlines())
 
 
 def test_git_pull_keeps_local_edits(checkout, prod):
@@ -389,14 +378,7 @@ def test_git_pull_restores_autostash_conflicts(checkout, prod):
     assert (checkout / "f.py").read_text() == "UP\nl2\nl3\nl4\nl5\n"
     assert (checkout / "g.py").read_text() == "g local\n"
     assert stash_count(checkout) == 1
-    status = subprocess.run(
-        ["git", "status", "--porcelain"],
-        cwd=checkout,
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert status.stdout.splitlines() == [" M g.py"]
+    assert _git(checkout, "status", "--porcelain").splitlines() == [" M g.py"]
     assert len(notify) == 1, notify
     assert "warning" in notify[0] and "f.py" in notify[0]
 
@@ -406,6 +388,91 @@ def test_git_pull_failure_is_a_warning(checkout, prod):
     result, notify = run_pull(checkout, prod)
     assert result.returncode == 0, result.stderr
     assert "after-pull" in result.stdout
+    assert len(notify) == 1, notify
+    assert "warning" in notify[0]
+
+
+def unmerged(checkout):
+    return _git(checkout, "diff", "--name-only", "--diff-filter=U").split()
+
+
+def drop_g_upstream(checkout, untrack=False):
+    """Upstream deletes (or untracks) g.py, which prod edited."""
+    upstream = checkout.parent / "upstream"
+    _git(upstream, "rm", "-q", *(["--cached"] if untrack else []), "g.py")
+    _git(upstream, "commit", "-qm", "drop g.py")
+    (checkout / "g.py").write_text("g local\n")
+    return upstream
+
+
+def commit_conflicting_on_prod(checkout, rebase="false"):
+    """Prod commits a change to f.py that conflicts with upstream's."""
+    _git(checkout, "config", "pull.rebase", rebase)
+    (checkout / "f.py").write_text("PROD\nl2\nl3\nl4\nl5\n")
+    _git(checkout, "commit", "-qam", "prod commit")
+
+
+# #243: upstream deletes or untracks a file that prod edited. The autostash then
+# gives a modify/delete conflict; `git checkout HEAD -- g.py` failed because
+# g.py is not in HEAD, the index stayed unmerged and every later pull failed.
+@pytest.mark.parametrize("untrack", [False, True], ids=["deleted", "untracked"])
+def test_git_pull_restores_modify_delete_conflicts(checkout, prod, untrack):
+    upstream = drop_g_upstream(checkout, untrack)
+
+    result, notify = run_pull(checkout, prod)
+    assert result.returncode == 0, result.stderr
+    assert "after-pull" in result.stdout
+    assert unmerged(checkout) == []
+    assert (checkout / "f.py").read_text() == "UP\nl2\nl3\nl4\nl5\n"
+    # The checkout matches upstream; the edit stays in the stash.
+    assert not (checkout / "g.py").exists()
+    assert _git(checkout, "status", "--porcelain") == ""
+    assert stash_count(checkout) == 1
+    assert "g local" in _git(checkout, "stash", "show", "-p", "--include-untracked")
+    assert len(notify) == 1, notify
+    assert "warning" in notify[0] and "g.py" in notify[0]
+
+    # The next pull works again, also when upstream adds the file back.
+    (upstream / "g.py").write_text("g back\n")
+    (upstream / "h.py").write_text("h\n")
+    _git(upstream, "add", "g.py", "h.py")
+    _git(upstream, "commit", "-qm", "3")
+    prod.log.unlink(missing_ok=True)
+    result, notify = run_pull(checkout, prod)
+    assert result.returncode == 0, result.stderr
+    assert (checkout / "h.py").exists()
+    assert (checkout / "g.py").read_text() == "g back\n"
+    assert notify == []
+
+
+@pytest.mark.parametrize("rebase", ["false", "true"], ids=["merge", "rebase"])
+def test_git_pull_with_diverging_local_commits_changes_nothing(checkout, prod, rebase):
+    # Prod has a local commit that conflicts with upstream. The pull must not
+    # stop halfway through a merge or rebase and leave conflict markers.
+    commit_conflicting_on_prod(checkout, rebase)
+
+    result, notify = run_pull(checkout, prod)
+    assert result.returncode == 0, result.stderr
+    assert "after-pull" in result.stdout
+    assert (checkout / "f.py").read_text() == "PROD\nl2\nl3\nl4\nl5\n"
+    assert _git(checkout, "status", "--porcelain") == ""
+    assert _git(checkout, "log", "-1", "--format=%s").strip() == "prod commit"
+    assert len(notify) == 1, notify
+    assert "warning" in notify[0]
+
+
+def test_git_pull_leaves_a_merge_in_progress_alone(checkout, prod):
+    # Someone is resolving a merge by hand in the checkout: don't touch it.
+    commit_conflicting_on_prod(checkout)
+    _git(checkout, "fetch", "-q")
+    _git(checkout, "merge", "origin/master", check=False)
+    assert unmerged(checkout) == ["f.py"]
+
+    result, notify = run_pull(checkout, prod)
+    assert result.returncode == 0, result.stderr
+    assert "after-pull" in result.stdout
+    assert unmerged(checkout) == ["f.py"]
+    assert _git(checkout, "rev-parse", "-q", "--verify", "MERGE_HEAD").strip()
     assert len(notify) == 1, notify
     assert "warning" in notify[0]
 

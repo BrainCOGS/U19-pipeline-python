@@ -61,10 +61,15 @@ cron_failure_warn() {
 
 cron_git_pull() {
     # Pull the checkout in the current directory, keeping local edits
-    # (--autostash). A failed pull is a warning: the job runs on the code that
-    # is checked out. When a stashed edit clashes with upstream, git leaves
-    # conflict markers and still exits 0, so conflicted files are put back to
-    # the pulled version (the edit stays in `git stash list`) and it is reported.
+    # (--autostash). Problems are warnings: the job always runs, on the pulled
+    # code or on the code that was checked out.
+    # - --ff-only: a checkout with local commits that diverge from upstream
+    #   fails without starting a merge or rebase, so it never runs on conflict
+    #   markers. A merge someone is resolving by hand is left alone.
+    # - When a stashed edit clashes with upstream, git leaves conflict markers
+    #   and still exits 0. Conflicted files are put back to the pulled version,
+    #   and a file upstream deleted or untracked is removed; the edits stay in
+    #   `git stash list`.
     #
     # Several wrappers pull the same checkout, and two pulls at once fail
     # ("fetching ref refs/remotes/origin/master failed: incorrect old value
@@ -84,15 +89,30 @@ cron_git_pull() {
 
 cron_git_pull_locked() {
     local conflicted
-    if ! git pull --autostash; then
-        cron_failure_warn "git pull --autostash in $PWD failed; the job runs on the checked-out code"
+    if ! git pull --ff-only --autostash; then
+        cron_failure_warn "git pull --ff-only --autostash in $PWD failed; the job runs on the checked-out code"
         return 0
     fi
     conflicted=$(git diff --name-only --diff-filter=U)
-    if [ -n "$conflicted" ]; then
-        git diff -z --name-only --diff-filter=U | xargs -0 git checkout HEAD --
-        git reset -q
+    if [ -z "$conflicted" ]; then
+        return 0
+    fi
+    # A path that isn't in HEAD (upstream deleted or untracked it) can't be
+    # checked out, so it is removed. Every command is guarded: a failure here
+    # is a warning, not a job failure.
+    local path reset_ok=true
+    while IFS= read -r -d '' path; do
+        if git cat-file -e "HEAD:$path" 2>/dev/null; then
+            git checkout HEAD -- "$path" || reset_ok=false
+        else
+            git rm -q -f -- "$path" || reset_ok=false
+        fi
+    done < <(git diff -z --name-only --diff-filter=U)
+    git reset -q || reset_ok=false
+    if $reset_ok; then
         cron_failure_warn "git pull --autostash in $PWD: local edits to $(echo $conflicted) conflicted with upstream; reset to upstream, the edits are kept in git stash"
+    else
+        cron_failure_warn "git pull --autostash in $PWD: could not reset the conflicted files $(echo $conflicted); the job runs on the pulled code"
     fi
 }
 
