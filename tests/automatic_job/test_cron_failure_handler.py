@@ -6,11 +6,14 @@ one and python/git/conda replaced by stubs.
 
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
+import time
 import types
 
 import pytest
@@ -405,6 +408,97 @@ def test_git_pull_failure_is_a_warning(checkout, prod):
     assert "after-pull" in result.stdout
     assert len(notify) == 1, notify
     assert "warning" in notify[0]
+
+
+# Several wrappers pull the same prod checkout. Two fetches at once failed with
+# "error: fetching ref refs/remotes/origin/master failed: incorrect old value
+# provided", so cron_git_pull takes turns through a lock on the checkout.
+
+needs_flock = pytest.mark.skipif(shutil.which("flock") is None, reason="needs flock")
+
+
+def start_pull(checkout, prod, **env):
+    return subprocess.Popen(
+        [
+            "bash",
+            "-c",
+            f'source "{HANDLER}"; cd "{checkout}"; cron_git_pull; echo after-pull',
+        ],
+        env={**prod.env, **GIT_ENV, "PATH": "/usr/bin:/bin", **env},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+
+
+def hold_lock(checkout):
+    """Another pull in progress: hold the checkout's lock until killed."""
+    # Its own process group: the sleep inherits the lock, so release kills both
+    holder = subprocess.Popen(
+        ["flock", str(checkout), "sleep", "60"], start_new_session=True
+    )
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        probe = subprocess.run(["flock", "-n", str(checkout), "true"], check=False)
+        if probe.returncode != 0:
+            return holder
+        time.sleep(0.05)
+    release(holder)
+    pytest.fail("could not take the lock")
+
+
+def release(holder):
+    os.killpg(holder.pid, signal.SIGKILL)
+    holder.wait()
+
+
+def notifications(prod):
+    calls = prod.log.read_text().splitlines() if prod.log.exists() else []
+    return [c for c in calls if c.startswith("notify")]
+
+
+@needs_flock
+def test_git_pull_waits_for_another_pull(checkout, prod):
+    holder = hold_lock(checkout)
+    try:
+        pull = start_pull(checkout, prod)
+        time.sleep(2)
+        assert pull.poll() is None, "pulled while another pull held the lock"
+        assert (checkout / "f.py").read_text().startswith("l1")
+    finally:
+        release(holder)
+    out, err = pull.communicate(timeout=60)
+    assert pull.returncode == 0, err
+    assert "after-pull" in out
+    assert (checkout / "f.py").read_text().startswith("UP")
+    assert notifications(prod) == []
+
+
+@needs_flock
+def test_git_pull_gives_up_waiting_with_a_warning(checkout, prod):
+    holder = hold_lock(checkout)
+    try:
+        pull = start_pull(checkout, prod, CRON_GIT_PULL_LOCK_TIMEOUT="1")
+        out, err = pull.communicate(timeout=30)
+    finally:
+        release(holder)
+    assert pull.returncode == 0, err
+    assert "after-pull" in out
+    assert (checkout / "f.py").read_text().startswith("l1")
+    notify = notifications(prod)
+    assert len(notify) == 1, notify
+    assert "warning" in notify[0] and "lock" in notify[0]
+
+
+@needs_flock
+def test_simultaneous_pulls_all_succeed(checkout, prod):
+    pulls = [start_pull(checkout, prod) for _ in range(4)]
+    results = [p.communicate(timeout=60) for p in pulls]
+    for p, (out, err) in zip(pulls, results, strict=True):
+        assert p.returncode == 0, err
+        assert "after-pull" in out
+    assert (checkout / "f.py").read_text().startswith("UP")
+    assert notifications(prod) == []
 
 
 @pytest.mark.parametrize("wrapper", PULLING_WRAPPERS, ids=lambda p: p.name)

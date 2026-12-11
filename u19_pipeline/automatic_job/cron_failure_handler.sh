@@ -65,6 +65,24 @@ cron_git_pull() {
     # is checked out. When a stashed edit clashes with upstream, git leaves
     # conflict markers and still exits 0, so conflicted files are put back to
     # the pulled version (the edit stays in `git stash list`) and it is reported.
+    #
+    # Several wrappers pull the same checkout, and two pulls at once fail
+    # ("fetching ref refs/remotes/origin/master failed: incorrect old value
+    # provided"), so pulls take turns through a lock on the checkout directory.
+    local lock_fd timeout=${CRON_GIT_PULL_LOCK_TIMEOUT:-600}
+    exec {lock_fd}<"$PWD"
+    if flock -w "$timeout" "$lock_fd"; then
+        # Closing lock_fd for the call keeps the lock (bash keeps a
+        # close-on-exec copy until it returns), and git's children, such as
+        # ssh, don't inherit it, so a lingering one can't hold the lock.
+        cron_git_pull_locked {lock_fd}<&-
+    else
+        cron_failure_warn "another git pull in $PWD held the lock for $timeout s; the job runs on the checked-out code"
+    fi
+    exec {lock_fd}<&-
+}
+
+cron_git_pull_locked() {
     local conflicted
     if ! git pull --autostash; then
         cron_failure_warn "git pull --autostash in $PWD failed; the job runs on the checked-out code"
