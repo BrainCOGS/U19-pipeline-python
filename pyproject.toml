@@ -16,7 +16,11 @@ dependencies = [
     # cannot read dj_local_conf.json or the MATLAB-shared schemas.
     "datajoint==0.14.10",
     "icalevents>=0.3.0",
-    "numpy>=1.23",
+    # numpy 2.5 returns complex arrays from linalg.eig, which breaks skimage's EllipseModel
+    # (pupil diameter, pupillometry_handler.getPupilDiameter) up to scikit-image 0.26.
+    # scikit-image 0.27 handles it: once 0.27.0 is released and past exclude-newer,
+    # require scikit-image>=0.27 instead and drop this cap.
+    "numpy>=1.23,<2.5",
     "pandas>=2.0",
     "python-dotenv>=0.20",
     "scikit-image",

@@ -253,6 +253,52 @@ class PupillometryProcessingHandler:
         return transfer_status
 
     @staticmethod
+    def get_processed_h5_files(remote_path_video_file):
+        """
+        DeepLabCut output (h5) files of a session video
+        Input:
+        remote_path_video_file (str) = video file of the session, relative to the raw dir
+        Returns:
+        (list of str) = h5 files in the processed directory of the video
+        """
+        pupillometry_dir = dj.config.get("custom", {}).get(
+            "pupillometry_root_data_dir", None
+        )
+        if pupillometry_dir is None:
+            raise Exception(
+                "pupillometry_root_data_dir not found in config, run initial_conf.py again"
+            )
+        output_dir = pathlib.Path(
+            pupillometry_dir[1], pathlib.Path(remote_path_video_file).parent
+        )
+        print(output_dir)
+        return sorted(glob.glob(str(output_dir) + "/*.h5"))
+
+    @staticmethod
+    def pupil_diameter_error_info(e):
+        """
+        Error message & exception reported (DB & slack) when getPupilDiameter fails
+        Input:
+        e (Exception) = what getPupilDiameter raised
+        Returns:
+        error_message   (str) = what failed and the exception, at most 255 long
+        error_exception (str) = end of the traceback, at most 1023 long (slack)
+        """
+        error_message = (
+            "Could not get pupil diameter (check h5 or video file): "
+            + type(e).__name__
+            + ": "
+            + str(e)
+        )
+        if len(error_message) > 255:
+            error_message = error_message[:252] + "..."
+        # Keep the end of the traceback (where the error is)
+        error_exception = "".join(
+            traceback.format_exception(type(e), value=e, tb=e.__traceback__)
+        )[-1023:]
+        return error_message, error_exception
+
+    @staticmethod
     def getPupilDiameter(analyzedVideoDataPath):
         """
         Returns a pupil diameter numpy array from an analized video data stored in analyzedVideoDataPath
@@ -283,20 +329,17 @@ class PupillometryProcessingHandler:
 
         # Get outliers (frames where either the mice have the eyes closed (blink or groom) or deeplabcut fails to track the pupil correctly)
 
-        # Calculate the zscore of the data frame
-        zscore = np.abs(stats.zscore(df))
-        # Set a treshold for a valid zscore value (determined empirically)
-        outlierFlags = np.abs(zscore) > 2
-        # Get a boolean array where true correspond to the frame with an outlier diameter
-        outlierFlags = outlierFlags.rename(
-            columns={outlierFlags.columns[0]: "OutlierFlag"}
-        )
-        # Concatenate outlier flags array to remove outliers from pupil diameter array
-        temp = pd.concat([df, outlierFlags], axis=1)
-        temp.loc[temp["OutlierFlag"] == True, "PupilDiameter"] = None
-        pupilDiameter = temp["PupilDiameter"]
+        # Work on a plain array: scipy >= 1.15 returns an ndarray from zscore even for
+        # a DataFrame, so don't rely on the type it returns
+        pupilDiameter = df["PupilDiameter"].to_numpy(dtype=float, copy=True)
+        # Calculate the zscore of the diameters
+        zscore = np.abs(stats.zscore(pupilDiameter))
+        # Set a treshold for a valid zscore value (determined empirically): frames above
+        # it are outliers, set to NaN
+        outlierFlags = zscore > 2
+        pupilDiameter[outlierFlags] = np.nan
 
-        return pupilDiameter.to_numpy()
+        return pupilDiameter
 
     @staticmethod
     def analyze_videos_pupillometry(configPath, videoPath, output_dir):
@@ -540,29 +583,16 @@ class PupillometryProcessingHandler:
 
             # Get video location
             if status_update == config.status_update_idx["NEXT_STATUS"]:
-                pupillometry_dir = dj.config.get("custom", {}).get(
-                    "pupillometry_root_data_dir", None
-                )
-                if pupillometry_dir is None:
-                    raise Exception(
-                        "pupillometry_root_data_dir not found in config, run initial_conf.py again"
-                    )
-
-                # Create output location
-                pupillometry_processed_dir = pupillometry_dir[1]
-                output_dir = pathlib.Path(
-                    pupillometry_processed_dir,
-                    pathlib.Path(session_check["remote_path_video_file"]).parent,
-                )
-
-                print(output_dir)
-
                 # Find h5 files
-                h5_files = glob.glob(str(output_dir) + "/*.h5")
+                h5_files = PupillometryProcessingHandler.get_processed_h5_files(
+                    session_check["remote_path_video_file"]
+                )
                 if len(h5_files) != 1:
                     update_value_dict["error_info"]["error_message"] = (
                         "Didnt find any h5 files after deeplabcut analyze_video"
                     )
+                    # Don't report the stack of a previous session
+                    update_value_dict["error_info"]["error_exception"] = None
                     slack_utils.send_slack_error_pupillometry_notification(
                         config.slack_webhooks_dict[
                             "automation_pipeline_error_notification"
@@ -581,9 +611,12 @@ class PupillometryProcessingHandler:
                         h5_files
                     )
                 except Exception as e:
-                    update_value_dict["error_info"]["error_message"] = (
-                        "Could not get pupil diameter (check h5 or video file)"
+                    # Report the actual error, not only that it failed
+                    error_message, error_exception = (
+                        PupillometryProcessingHandler.pupil_diameter_error_info(e)
                     )
+                    update_value_dict["error_info"]["error_message"] = error_message
+                    update_value_dict["error_info"]["error_exception"] = error_exception
                     slack_utils.send_slack_error_pupillometry_notification(
                         config.slack_webhooks_dict[
                             "automation_pipeline_error_notification"
@@ -605,6 +638,78 @@ class PupillometryProcessingHandler:
                     "Pupillometry job finished",
                     session_check,
                 )
+
+    @staticmethod
+    def recover_failed_pupillometry_sessions(commit=False, restriction=None):
+        """
+        Compute the pupil diameter again for sessions whose DeepLabCut job ran but whose
+        diameter could not be computed (pupillometry_job_id = -1, pupil_diameter NULL),
+        from the h5 file the job left. Sessions without exactly one h5 file (the job
+        itself failed) or whose diameter still fails are reported and left alone.
+        Input:
+        commit      (bool) = store the diameters, otherwise only report (dry run)
+        restriction (str/dict) = extra DataJoint restriction (e.g. one subject)
+        Returns:
+        (dict) = {"recovered": [keys], "no_h5": [keys], "failed": [(key, error_message)]}
+        """
+        sessions = (
+            acquisition.SessionVideo * pupillometry.PupillometrySessionModelData
+            & "pupillometry_job_id = -1 and pupil_diameter is NULL"
+        )
+        if restriction is not None:
+            sessions = sessions & restriction
+
+        result = {"recovered": [], "no_h5": [], "failed": []}
+        for session in sessions.fetch(as_dict=True):
+            key = dict(
+                (k, session[k])
+                for k in (
+                    "subject_fullname",
+                    "session_date",
+                    "session_number",
+                    "model_id",
+                )
+            )
+            h5_files = PupillometryProcessingHandler.get_processed_h5_files(
+                session["remote_path_video_file"]
+            )
+            if len(h5_files) != 1:
+                print("SKIP (", len(h5_files), "h5 files)", key)
+                result["no_h5"].append(key)
+                continue
+
+            try:
+                pupil_data = PupillometryProcessingHandler.getPupilDiameter(h5_files[0])
+            except Exception as e:
+                error_message, _ = (
+                    PupillometryProcessingHandler.pupil_diameter_error_info(e)
+                )
+                print("FAILED", key, error_message)
+                result["failed"].append((key, error_message))
+                continue
+
+            print(
+                "RECOVERED" if commit else "WOULD RECOVER",
+                key,
+                len(pupil_data),
+                "frames",
+            )
+            if commit:
+                pupillometry.PupillometrySessionModelData.update1(
+                    {**key, "pupil_diameter": pupil_data}
+                )
+            result["recovered"].append(key)
+
+        print(
+            len(result["recovered"]),
+            "recovered" if commit else "can be recovered (dry run, pass commit=True)",
+            "|",
+            len(result["no_h5"]),
+            "without a single h5 file |",
+            len(result["failed"]),
+            "still failing",
+        )
+        return result
 
 
 if __name__ == "__main__":
