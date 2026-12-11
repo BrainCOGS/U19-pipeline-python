@@ -144,9 +144,16 @@ def main_live_monitor_alert():
             (acquisition.Session & query_subjects),
             num_sessions="count(subject_fullname)",
         )
-        count_sessions_df = pd.DataFrame(count_sessions_table.fetch(as_dict=True))
+        # aggr drops subjects with no rows in Session (e.g. on their first
+        # session), so this can be empty: keep the columns so the merge works.
+        count_sessions_df = pd.DataFrame(
+            count_sessions_table.fetch(as_dict=True),
+            columns=["subject_fullname", "num_sessions"],
+        )
 
-        sessions = pd.merge(sessions, count_sessions_df, how="left")
+        sessions = pd.merge(
+            sessions, count_sessions_df, how="left", on="subject_fullname"
+        )
         sessions["num_sessions"] = sessions["num_sessions"].fillna(0)
 
         # print('Subjects with   min_num_sessions\n', sessions)
