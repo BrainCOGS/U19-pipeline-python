@@ -86,7 +86,7 @@ def main_live_monitor_alert():
     query["session_date"] = datetime.today().strftime("%Y-%m-%d")
     query["is_finished"] = 0
 
-    # Only look for sessions started in the last 1:30
+    # Only look for sessions started in the last 2:30
     last_time_start = datetime.now(tz=ZoneInfo("America/New_York")) - timedelta(
         hours=2, minutes=30
     )
@@ -136,9 +136,7 @@ def main_live_monitor_alert():
 
     # Only analyze sessions subjects > NUM_SESSIONS_COMPLETED have not been reported
     if sessions.shape[0] > 0:
-        query_subjects = (
-            "subject_fullname in ('" + "', '".join(sessions["subject_fullname"]) + "')"
-        )
+        query_subjects = [{"subject_fullname": s} for s in sessions["subject_fullname"]]
 
         count_sessions_table = (subject.Subject).aggr(
             (acquisition.Session & query_subjects),
@@ -149,7 +147,7 @@ def main_live_monitor_alert():
         count_sessions_df = pd.DataFrame(
             count_sessions_table.fetch(as_dict=True),
             columns=["subject_fullname", "num_sessions"],
-        )
+        ).astype({"num_sessions": "int64"})
 
         sessions = pd.merge(
             sessions, count_sessions_df, how="left", on="subject_fullname"
@@ -217,11 +215,11 @@ def main_live_monitor_alert():
             right_now_est = datetime.now(tz=ZoneInfo("America/New_York"))
             right_now_est = right_now_est.replace(tzinfo=None)
 
+            # NaN (and so no alert_nvio) when the session has no
+            # non-violation trial yet: alert_vio covers that case.
             live_stats["seconds_elapsed_last_stat_nvio"] = (
-                (
-                    right_now_est - live_stats["last_non_violation_trial"]
-                ).dt.total_seconds()
-            ).astype(int)
+                right_now_est - live_stats["last_non_violation_trial"]
+            ).dt.total_seconds()
             live_stats["alert_nvio"] = (
                 live_stats["seconds_elapsed_last_stat_nvio"] > SECONDS_ALERT
             )
@@ -242,9 +240,8 @@ def main_live_monitor_alert():
             print(live_stats.T)
 
             live_stats = live_stats.loc[
-                (live_stats["alert_nvio"] == True) | (live_stats["alert_vio"] == True),
-                :,
-            ]
+                live_stats["alert_nvio"] | live_stats["alert_vio"], :
+            ].copy()
 
             # If there are any sessions to alert (more then SECONDS_ALERT)
             if live_stats.shape[0] > 0:
@@ -260,7 +257,7 @@ def main_live_monitor_alert():
                     ]
                 )
 
-                live_stats["seconds_elapsed_last_valid_stat"] = 0
+                live_stats["seconds_elapsed_last_valid_stat"] = 0.0
                 live_stats.loc[
                     live_stats["alert_vio"] == True, "seconds_elapsed_last_valid_stat"
                 ] = live_stats.loc[
@@ -273,80 +270,89 @@ def main_live_monitor_alert():
                 ]
 
                 # get_session_info to alert (plus slack researcher)
-                query_live_stats_sessions = live_stats[
-                    ["subject_fullname", "session_date", "session_number"]
-                ].to_dict("records")
+                session_key = ["subject_fullname", "session_date", "session_number"]
+                query_live_stats_sessions = live_stats[session_key].to_dict("records")
 
                 session_data_df = pd.DataFrame(
                     (
                         (
-                            lab.User.proj("slack")
-                            * subject.Subject.proj("user_id")
-                            * acquisition.SessionStarted.proj("session_location")
+                            subject.Subject.proj("user_id")
+                            * acquisition.SessionStarted.proj()
                         )
                         & query_live_stats_sessions
-                    ).fetch(as_dict=True)
+                    ).fetch(*session_key, "user_id", as_dict=True),
+                    columns=[*session_key, "user_id"],
                 )
-
-                session_data_df = session_data_df.rename(
-                    {"slack": "researcher"}, axis=1
+                # Left join: a user without a lab.User row or a slack handle is
+                # still alerted, named by user_id instead of tagged.
+                users_df = pd.DataFrame(
+                    (
+                        lab.User.proj("slack")
+                        & session_data_df[["user_id"]].to_dict("records")
+                    ).fetch(as_dict=True),
+                    columns=["user_id", "slack"],
                 )
-                session_data_df["researcher"] = (
-                    "<@" + session_data_df["researcher"] + ">"
+                session_data_df = pd.merge(
+                    session_data_df, users_df, how="left", on="user_id"
                 )
-                session_data_df = session_data_df[
-                    ["researcher", "subject_fullname", "session_date", "session_number"]
-                ]
+                slack = session_data_df["slack"].fillna("")
+                session_data_df["researcher"] = ("<@" + slack + ">").where(
+                    slack != "", session_data_df["user_id"]
+                )
+                session_data_df = session_data_df[["researcher", *session_key]]
 
                 # Query full live stat table
-                # session_stats = live_stats.copy()
-                # session_stats = session_stats.rename({'current_datetime': 'last_live_stat'}, axis=1)
                 query_live_stats = live_stats[
-                    [
-                        "subject_fullname",
-                        "session_date",
-                        "session_number",
-                        "current_datetime",
-                    ]
+                    [*session_key, "current_datetime"]
                 ].to_dict("records")
                 live_stats_mini = live_stats[
                     [
-                        "subject_fullname",
-                        "session_date",
-                        "session_number",
+                        *session_key,
+                        "current_datetime",
                         "seconds_elapsed_last_valid_stat",
                     ]
-                ].copy()
+                ].rename({"current_datetime": "last_trial_time"}, axis=1)
 
                 ls_full_df = pd.DataFrame(
                     (acquisition.LiveSessionStats & query_live_stats).fetch(
                         as_dict=True
                     )
                 )
+                if ls_full_df.empty:
+                    ls_full_df = pd.DataFrame(columns=session_key)
+                else:
+                    # One row per session, the latest trial, even if two trials
+                    # share a current_datetime (a second alert would make
+                    # insert1 below raise a duplicate).
+                    ls_full_df = (
+                        ls_full_df.sort_values(["block", "trial_idx"])
+                        .drop_duplicates(session_key, keep="last")
+                        .drop(columns="current_datetime")
+                    )
 
+                # Start from the alerting sessions, so each one is alerted (and
+                # marked reported) even if its stats row was not found, and
+                # pair each with its own session info by key, not by position:
+                # the fetches above come back in no shared order.
                 ls_full_df = pd.merge(
-                    ls_full_df,
-                    live_stats_mini,
-                    on=["subject_fullname", "session_date", "session_number"],
+                    live_stats_mini, ls_full_df, how="left", on=session_key
                 )
-                ls_full_df = ls_full_df.drop(
-                    columns=["subject_fullname", "session_date", "session_number"]
+                ls_full_df = pd.merge(
+                    ls_full_df, session_data_df, how="left", on=session_key
                 )
-                ls_full_df = ls_full_df.rename(
-                    {"current_datetime": "last_trial_time"}, axis=1
-                )
+                ls_full_df["researcher"] = ls_full_df["researcher"].fillna("unknown")
+                session_columns = ["researcher", *session_key]
+                stats_columns = [
+                    c for c in ls_full_df.columns if c not in session_columns
+                ]
 
-                mid = ls_full_df["last_trial_time"]
-                ls_full_df = ls_full_df.drop(columns=["last_trial_time"])
-                ls_full_df.insert(0, "last_trial_time", mid)
-
-                ls_full_dict = ls_full_df.to_dict("records")
+                webhooks_list = su.get_webhook_list(slack_configuration_dictionary, lab)
 
                 # Send one alert per session found
-                idx_alert = 0
-                for this_alert_record in ls_full_dict:
+                for _, alert_row in ls_full_df.iterrows():
                     # Format message for session and live stat dictionary
-                    this_session_stats = session_data_df.iloc[idx_alert, :]
+                    this_session_stats = alert_row[session_columns]
+                    this_alert_record = alert_row[stats_columns].to_dict()
                     slack_json_message = slack_alert_message_format_live_stats(
                         this_session_stats.to_dict(),
                         this_alert_record,
@@ -354,19 +360,11 @@ def main_live_monitor_alert():
                     )
 
                     # Send alert
-                    webhooks_list = su.get_webhook_list(
-                        slack_configuration_dictionary, lab
-                    )
                     for this_webhook in webhooks_list:
                         su.send_slack_notification(this_webhook, slack_json_message)
                         time.sleep(1)
 
-                    reported_session = this_session_stats[
-                        ["subject_fullname", "session_date", "session_number"]
-                    ].copy()
+                    reported_session = this_session_stats[session_key].to_dict()
                     reported_session["report_datetime"] = right_now_est
 
-                    acquisition.ReportedLiveSessionStats.insert1(
-                        reported_session.to_dict()
-                    )
-                    idx_alert += 1
+                    acquisition.ReportedLiveSessionStats.insert1(reported_session)
