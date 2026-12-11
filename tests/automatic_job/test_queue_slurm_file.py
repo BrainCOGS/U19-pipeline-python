@@ -92,15 +92,15 @@ def sbatch_words(command):
     return command
 
 
-def expected_words(raw="raw/dir", proc="proc/dir"):
+def expected_words(raw="raw/dir", proc="proc/dir", repo=REPO_DIR):
     export = (
         "--export=recording_process_id=7"
         f",raw_data_directory={raw}"
         f",processed_data_directory={proc}"
-        f",repository_dir={REPO_DIR}"
+        f",repository_dir={repo}"
         ",process_script_path=main_script.py"
     )
-    return ["sbatch", export, "/slurm/f.slurm"]
+    return ["sbatch", export, f"--comment={repo}", "/slurm/f.slurm"]
 
 
 def test_sbatch_through_ssh(sc, sbatch):
@@ -125,7 +125,10 @@ def test_sbatch_on_spock_gets_no_quotes(sc, sbatch, monkeypatch):
 def test_paths_with_spaces_stay_one_value(sc, sbatch, monkeypatch, on_spock):
     monkeypatch.setattr(sc, "is_this_spock", lambda: on_spock)
 
+    monkeypatch.setattr(sc, "get_repository_dir", lambda *_: REPO_DIR + " checkout")
     queue(sc, raw="raw dir/a b", proc="proc dir/c")
 
     (command,) = sbatch
-    assert sbatch_words(command) == expected_words("raw dir/a b", "proc dir/c")
+    assert sbatch_words(command) == expected_words(
+        "raw dir/a b", "proc dir/c", REPO_DIR + " checkout"
+    )
