@@ -193,6 +193,7 @@ class PupillometryProcessingHandler:
         # Get all associated variables given the selected processing cluster
         command = [
             "ssh",
+            *ft.ssh_options,
             "u19prod@" + PupillometryProcessingHandler.spock_system_name,
             "sbatch",
             "--export=video_dir='"

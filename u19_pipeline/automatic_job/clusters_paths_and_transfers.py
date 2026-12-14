@@ -37,6 +37,13 @@ ssh_options = [
 ]  # fmt: skip
 
 
+# ssh and scp exit with 255 when they could not connect or log in. spockmk2-loginvm can
+# drop or refuse u19prod for a few seconds (14-Dec-2026 01:00): the transfers a job needs
+# try again after these waits (s). A refusal that lasts (#184) still fails the job.
+ssh_failed_exit_code = 255
+scp_retry_delays_s = (15, 45)
+
+
 def ssh_command(this_cluster_vars, remote_command):
     """The ssh command that runs remote_command (parsed by the remote shell) on a cluster"""
     host = this_cluster_vars["user"] + "@" + this_cluster_vars["hostname"]
@@ -216,12 +223,23 @@ def scp_file_transfer(source, dest):
 
 
 def scp_file_transfer_or_raise(source, dest):
-    """Copy a file with scp, a failure raises ScpTransferError with the reason"""
-    returncode, stderr = run_scp(source, dest)
+    """
+    Copy a file with scp, a failure raises ScpTransferError with the reason.
+    If ssh could not connect or log in, try again after each of scp_retry_delays_s.
+    """
+    attempts = 0
+    for delay in (*scp_retry_delays_s, None):
+        returncode, stderr = run_scp(source, dest)
+        attempts += 1
+        if returncode != ssh_failed_exit_code or delay is None:
+            break
+        print(f"ssh could not connect or log in, scp again in {delay} s")
+        time.sleep(delay)
     if returncode != config.system_process["SUCCESS"]:
+        tries = f", {attempts} attempts" if attempts > 1 else ""
         raise ScpTransferError(
             f"scp of {pathlib.Path(source).name} to {dest} failed "
-            f"(exit code {returncode}): {stderr or 'scp wrote no error'}"
+            f"(exit code {returncode}{tries}): {stderr or 'scp wrote no error'}"
         )
     return returncode
 
