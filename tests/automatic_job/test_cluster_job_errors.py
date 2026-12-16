@@ -241,7 +241,12 @@ class TestCheckSlurmJob:
         sc.check_slurm_job("u19prod", "spock", "500")
         sc.check_slurm_job("u19prod", "spock", "500", local_user=True)
 
-        assert fake.commands[0][:2] == ["ssh", "u19prod@spock"]
+        ssh = fake.commands[0][: fake.commands[0].index("sacct")]
+        assert ssh[0] == "ssh"
+        assert ssh[-1] == "u19prod@spock"
+        # Without BatchMode a refused key falls back to password prompts: on 14-Dec-2026
+        # each failed check sent two password attempts for u19prod ("please try again")
+        assert "BatchMode=yes" in ssh
         assert fake.commands[1][0] == "sacct"
         assert "500" in fake.commands[1]
         assert "-P" in fake.commands[1]

@@ -86,9 +86,9 @@ def queue(sc, raw="raw/dir", proc="proc/dir"):
 def sbatch_words(command):
     """The words sbatch is started with: after the remote shell parses them over ssh"""
     if command[0] == "ssh":
-        assert command[1] == SPOCK
+        host = command.index(SPOCK)
         # ssh joins its arguments with spaces for the remote shell
-        return shlex.split(" ".join(command[2:]))
+        return shlex.split(" ".join(command[host + 1 :]))
     return command
 
 
@@ -107,7 +107,9 @@ def test_sbatch_through_ssh(sc, sbatch):
     assert queue(sc) == (0, "123", "")
 
     (command,) = sbatch
-    assert command[:2] == ["ssh", SPOCK]
+    assert command[0] == "ssh"
+    # Fail instead of falling back to password prompts
+    assert "BatchMode=yes" in command[: command.index(SPOCK)]
     assert sbatch_words(command) == expected_words()
 
 

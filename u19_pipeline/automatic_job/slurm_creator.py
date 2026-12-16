@@ -186,6 +186,7 @@ def queue_slurm_file(
     if not (program_selection_params["process_cluster"] == "spock" and is_this_spock()):
         command = [
             "ssh",
+            *ft.ssh_options,
             cluster_vars["user"] + "@" + cluster_vars["hostname"],
             *(shlex.quote(word) for word in command),
         ]
@@ -235,7 +236,7 @@ def run_sacct(ssh_user, host, sacct_args, local_user=False, timeout=120):
     """
     command = ["sacct"] + sacct_args
     if not local_user:
-        command = ["ssh", ssh_user + "@" + host] + command
+        command = ["ssh", *ft.ssh_options, ssh_user + "@" + host, *command]
 
     try:
         p = subprocess.run(
@@ -465,6 +466,7 @@ def sync_uv_env(cluster_vars, repository_dir):
         # only "cd" would run under bash -lc
         command = [
             "ssh",
+            *ft.ssh_options,
             cluster_vars["user"] + "@" + cluster_vars["hostname"],
             "bash -lc " + shlex.quote(remote),
         ]

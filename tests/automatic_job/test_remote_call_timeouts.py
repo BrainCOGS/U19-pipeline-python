@@ -83,6 +83,40 @@ def test_every_subprocess_call_has_a_timeout(name):
     assert _calls_without_timeout(AUTOMATIC_JOB / name) == []
 
 
+def _is_ssh_options(elt):
+    """*ssh_options or *ft.ssh_options"""
+    if not isinstance(elt, ast.Starred):
+        return False
+    value = elt.value
+    return (isinstance(value, ast.Name) and value.id == "ssh_options") or (
+        isinstance(value, ast.Attribute) and value.attr == "ssh_options"
+    )
+
+
+def _ssh_commands_without_options(path):
+    """ssh command lists that leave out ssh_options (BatchMode, timeouts)"""
+    tree = ast.parse(path.read_text(), filename=str(path))
+    missing = []
+    for node in ast.walk(tree):
+        if not (
+            isinstance(node, ast.List)
+            and node.elts
+            and isinstance(node.elts[0], ast.Constant)
+            and node.elts[0].value in ("ssh", "scp")
+        ):
+            continue
+        if not any(map(_is_ssh_options, node.elts)):
+            missing.append(f"{path.name}:{node.lineno}")
+    return missing
+
+
+@pytest.mark.parametrize("name", REMOTE_MODULES)
+def test_every_ssh_call_uses_the_shared_options(name):
+    # Without BatchMode=yes a refused key falls back to password prompts, each one a
+    # failed login for u19prod on spock
+    assert _ssh_commands_without_options(AUTOMATIC_JOB / name) == []
+
+
 # Behaviour: the calls give up
 
 
