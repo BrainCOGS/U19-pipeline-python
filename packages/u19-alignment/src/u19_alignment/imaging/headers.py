@@ -16,6 +16,7 @@ from datetime import datetime
 
 import numpy as np
 
+from u19_alignment._util import _datevec_to_datetime
 from u19_alignment.i2c import I2C_VALUES_PER_PACKET, decode_i2c_bytes, find_i2c_packets
 
 _RE_ACQ = re.compile(r"acquisitionNumbers = (\S+)")
@@ -81,16 +82,7 @@ def parse_scanimage_sync(tif_path, *, strict=False):
                 m = _RE_EPOCH.search(desc)
                 if not m:
                     raise ValueError(f"Failed to parse epoch in frame 1 of {tif_path}")
-                y, mo, d, h, mi, s = [float(x) for x in m.group(1).split()]
-                epoch = datetime(
-                    int(y),
-                    int(mo),
-                    int(d),
-                    int(h),
-                    int(mi),
-                    int(s),
-                    int(round((s % 1) * 1e6)),
-                )
+                epoch = _datevec_to_datetime(m.group(1).split())
 
             m = _RE_FRAME_TS.search(desc)
             if not m:
