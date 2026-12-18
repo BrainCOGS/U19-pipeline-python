@@ -11,12 +11,14 @@ MODULES = [
     "u19_alignment",
     "u19_alignment.i2c",
     "u19_alignment.behavior",
+    "u19_alignment.ephys.pulses",
+    "u19_alignment.ephys.clock",
     "u19_alignment.imaging",
     "u19_alignment.imaging.headers",
     "u19_alignment.imaging.clock",
     "u19_alignment.imaging.labels",
 ]
-FORBIDDEN = ["datajoint", "u19_pipeline", "pymysql", "scipy", "tifffile"]
+FORBIDDEN = ["datajoint", "u19_pipeline", "pymysql", "scipy", "tifffile", "bitstring"]
 
 
 def test_importing_the_package_loads_neither_datajoint_nor_u19_pipeline():
