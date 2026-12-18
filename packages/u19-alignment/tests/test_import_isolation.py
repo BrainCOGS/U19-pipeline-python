@@ -10,6 +10,7 @@ import sys
 MODULES = [
     "u19_alignment",
     "u19_alignment.i2c",
+    "u19_alignment.behavior",
     "u19_alignment.imaging",
     "u19_alignment.imaging.headers",
     "u19_alignment.imaging.clock",
