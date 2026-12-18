@@ -43,15 +43,20 @@ Outside the workspace, install it from git with
 
 `u19_alignment.ephys.pulses` decodes digital words and builds the trial and
 iteration vectors used by U19's BehaviorSync. Its pulse mode assigns rises to
-trials with a 6 ms lead window. `pulse_iteration_edges` returns each measured
-iteration rise. BehaviorSync keeps the trial TTL as the stored index of the
-first iteration.
+trials with a 6 ms lead window, and moves a single first-iteration pulse up to
+10 ms ahead of its trial pulse into its trial when both trials' counts then
+match the log. Any other count mismatch is refused: the fix path never repairs.
+`pulse_iteration_edges` returns each measured iteration rise. BehaviorSync
+keeps the trial TTL as the stored index of the first iteration.
 
 `u19_alignment.ephys.clock.probe_sync` pairs the 1 Hz edges recorded by the
-probe and the behavior stream, then returns a fit with residual and drift
-diagnostics. Pass `knot_spacing=np.inf` for a single line. Convert the measured
-iteration rises to seconds with `edge_seconds` and map them to probe-local
-seconds with `fit.to_probe`.
+probe and the behavior stream and fits a piecewise-linear map (knots 300 s
+apart) from probe seconds to behavior-stream seconds, with residual and drift
+diagnostics. `fit.rate_difference_ppm` is negative when the probe's clock runs
+fast against the behavior stream (Ryan Cho's 2026-01-21 imec0: -4.656 ppm, the
+probe 20.35 ms ahead at the end). One method times iterations for the probe:
+`iteration_edges` then `iteration_times` (default `"edge"`: every iteration at
+its own pulse, the first one included), then `fit.to_probe`.
 
 U19's `ephys_utils.load_trial_iteration_signals` reads NIDQ digital bits or
 OneBox XA channels. A OneBox recording without a digital word uses XA1 and

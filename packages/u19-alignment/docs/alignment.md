@@ -100,9 +100,11 @@ caller that already aligned the TIFFs can pass the result in: `prepare_session(.
 ### Ephys
 
 `u19_alignment.ephys.pulses` decodes the trial and iteration pulses (NIDQ digital word, or OneBox analog XA1/XA2 thresholded at
-half the positive input range when there's no digital word) and assigns iteration rises to trials with a 6 ms lead window;
-repairs whose counts don't match are refused. `u19_alignment.ephys.clock.probe_sync` fits the behavior stream to each probe's
-clock from the 1 Hz sync wave (4.66 ppm, 20 ms by session end on Ryan Cho's sessions). See the package README.
+half the positive input range when there's no digital word) and assigns iteration rises to trials with a 6 ms lead window,
+moving a single first-iteration pulse up to 10 ms ahead when the log's counts say so; any other count mismatch is refused.
+`u19_alignment.ephys.clock.probe_sync` maps each probe's clock onto the behavior stream with a piecewise-linear fit to the
+1 Hz sync wave. On Ryan Cho's 2026-01-21 session the probe runs fast: `rate_difference_ppm` -4.656, 20.35 ms ahead by the
+end. Each iteration is timed by its own pulse (`ITERATION_TIME = "edge"`). See the package README.
 
 ### Where each rule is tested
 
