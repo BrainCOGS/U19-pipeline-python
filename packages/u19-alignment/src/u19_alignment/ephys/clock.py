@@ -38,15 +38,28 @@ class SyncError(ValueError):
 
 @dataclass(frozen=True)
 class SyncFit:
-    """A continuous piecewise-linear map from a probe's seconds (sample / imSampRate) to sync-stream seconds."""
+    """A continuous piecewise-linear map from a probe's seconds (sample / imSampRate) to sync-stream seconds.
+
+    Sign convention: `linear_slope` is d(sync-stream seconds) / d(probe seconds) of the best single line, and
+    `rate_difference_ppm` is (linear_slope - 1) * 1e6. Negative means the probe's sample / imSampRate clock runs fast
+    against the sync stream: it counts more seconds between the same two sync edges, so an event's probe time is later
+    than its sync-stream time and the map moves probe times earlier. Ryan Cho's 2026-01-21 imec0 against the OneBox:
+    -4.656 ppm; the probe reads 4401.0247 s between the first and last paired edges where the OneBox reads 4401.0044 s,
+    so at the end the probe is 20.35 ms ahead and the map subtracts 20.35 ms.
+    """
 
     knots: np.ndarray  # probe seconds
     values: np.ndarray  # sync-stream seconds at the knots
     n_edges: int
-    linear_slope: float  # of the best single line, for the record
+    linear_slope: float  # of the best single line, d(sync seconds) / d(probe seconds), for the record
     linear_residual_us: dict  # of that line: how much the piecewise map adds
     residual_us: dict  # of the piecewise map, over every paired edge
     coarse_offset_ms: dict  # between the paired edges before fitting, from firstSample
+
+    @property
+    def rate_difference_ppm(self):
+        """(linear_slope - 1) * 1e6: negative when the probe's clock runs fast against the sync stream."""
+        return (self.linear_slope - 1) * 1e6
 
     def __call__(self, seconds):
         """Map probe seconds to sync-stream seconds."""
