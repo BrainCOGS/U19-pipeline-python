@@ -91,15 +91,6 @@ def trial_fully_imaged(
     )
 
 
-def _trial_fully_imaged(
-    trial, frames, frame_time, sync_time, sync_iter, frame_acq, frame_period
-):
-    """:func:`trial_fully_imaged` for a log ``trial`` struct (the old signature)."""
-    return trial_fully_imaged(
-        trial.time, frames, frame_time, sync_time, sync_iter, frame_period, frame_acq
-    )
-
-
 @dataclass(frozen=True)
 class FramePackets:
     """Frames and packets for :func:`frame_labels`.

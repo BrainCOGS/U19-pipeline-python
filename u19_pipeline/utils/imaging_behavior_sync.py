@@ -31,8 +31,8 @@ from u19_alignment.i2c import (  # noqa: F401
     find_i2c_packets,
 )
 from u19_alignment.imaging.clock import (  # noqa: F401
-    _OUTLIER_FLOOR_S,
-    _OUTLIER_MADS,
+    _REJECT_FLOOR_SECONDS,
+    _REJECT_MADS,
     behavior_times_by_page,
     frame_times_on_behavior_clock,
 )
@@ -46,10 +46,22 @@ from u19_alignment.imaging.headers import (  # noqa: F401
 )
 from u19_alignment.imaging.labels import (  # noqa: F401
     MIN_BEHAVIOR_SECS,
-    _trial_fully_imaged,
     split_vec,
     sync_imaging_behavior,
+    trial_fully_imaged,
 )
+
+# The old names of the rejection constants.
+_OUTLIER_MADS, _OUTLIER_FLOOR_S = _REJECT_MADS, _REJECT_FLOOR_SECONDS
+
+
+def _trial_fully_imaged(
+    trial, frames, frame_time, sync_time, sync_iter, frame_acq, frame_period
+):
+    """:func:`trial_fully_imaged` for a log ``trial`` struct (the old signature)."""
+    return trial_fully_imaged(
+        trial.time, frames, frame_time, sync_time, sync_iter, frame_period, frame_acq
+    )
 
 
 def _decode_i2c_bytes(byte_str):

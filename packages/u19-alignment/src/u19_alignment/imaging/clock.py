@@ -50,9 +50,6 @@ MAX_REJECTED_FRACTION = 0.05
 MAX_RESIDUAL_SECONDS = 0.010
 RESIDUAL_PERCENTILES = (1, 95)
 
-# The old names of the rejection constants.
-_OUTLIER_MADS, _OUTLIER_FLOOR_S = _REJECT_MADS, _REJECT_FLOOR_SECONDS
-
 METHOD = (
     "A straight line from each packet's logged iteration time on ViRMEn's elapsed "
     "clock to its arrival on the ScanImage clock. Each trial's first iteration is "

@@ -42,13 +42,11 @@ REEXPORTED = {
         "split_vec",
         "sync_imaging_behavior",
         "_as_list",
-        "_trial_fully_imaged",
+        "trial_fully_imaged",
     ],
     u19_alignment.imaging.clock: [
         "behavior_times_by_page",
         "frame_times_on_behavior_clock",
-        "_OUTLIER_FLOOR_S",
-        "_OUTLIER_MADS",
     ],
 }
 
@@ -60,6 +58,22 @@ REEXPORTED = {
 )
 def test_old_path_reexports_the_package_object(module, name):
     assert getattr(ibs, name) is getattr(module, name)
+
+
+def test_old_rejection_constant_names():
+    assert ibs._OUTLIER_MADS == u19_alignment.imaging.clock._REJECT_MADS
+    assert ibs._OUTLIER_FLOOR_S == u19_alignment.imaging.clock._REJECT_FLOOR_SECONDS
+
+
+def test_old_trial_fully_imaged_signature_takes_a_log_trial():
+    trial = SimpleNamespace(time=np.arange(5) * 0.1)
+    frame_time = np.arange(10) * 0.1
+    sync_time = frame_time.copy()
+    sync_iter = np.r_[0, 0, 1, 2, 3, 4, 5, 0, 0, 0]
+    args = (np.arange(2, 7), frame_time, sync_time, sync_iter, np.ones(10, int), 0.1)
+    assert ibs._trial_fully_imaged(trial, *args) is True
+    sync_iter[:] = np.r_[3, 4, 5, 0, 0, 0, 0, 0, 0, 0]
+    assert not ibs._trial_fully_imaged(trial, *(np.arange(0, 3), *args[1:]))
 
 
 def test_old_private_decoder_name_still_works():
