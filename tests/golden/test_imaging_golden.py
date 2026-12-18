@@ -43,6 +43,10 @@ def golden_field(z, field):
     return out
 
 
+class TrialCountMismatch(AssertionError):
+    """Span lists that agree entry by entry but differ in length, the extra entries all empty."""
+
+
 def assert_same(got, want, field):
     if field in FRAME_FIELDS:
         assert got.shape == want.shape, (
@@ -50,18 +54,25 @@ def assert_same(got, want, field):
         )
         bad = np.flatnonzero(got != want)
         assert bad.size == 0, (
-            f"{field}: {bad.size} frames differ, first at frame {bad[0] + 1}: {got[bad[0]]} vs MATLAB {want[bad[0]]}"
+            f"{field}: {bad.size} frames differ, first at frame {bad[0] + 1}: "
+            f"{got[bad[0]]} vs MATLAB {want[bad[0]]}"
         )
         return
-    assert len(got) == len(want), f"{field}: {len(got)} entries, MATLAB {len(want)}"
     bad = [
         i
-        for i, (g, w) in enumerate(zip(got, want, strict=True))
+        for i, (g, w) in enumerate(zip(got, want, strict=False))
         if g.shape != w.shape or np.any(g != w)
     ]
     assert not bad, (
-        f"{field}: entries {[i + 1 for i in bad][:10]} differ, first {got[bad[0]].tolist()} vs MATLAB {want[bad[0]].tolist()}"
+        f"{field}: entries {[i + 1 for i in bad][:10]} differ, first "
+        f"{got[bad[0]].tolist()} vs MATLAB {want[bad[0]].tolist()}"
     )
+    if len(got) != len(want):
+        longer = got if len(got) > len(want) else want
+        message = f"{field}: {len(got)} entries, MATLAB {len(want)}"
+        if all(x.size == 0 for x in longer[min(len(got), len(want)) :]):
+            raise TrialCountMismatch(message + "; the extra entries are empty")
+        raise AssertionError(message)
 
 
 # Known differences, (case, field) -> reason. Strict: each must still fail.
@@ -96,7 +107,11 @@ SYNTHETIC_KNOWN = (
 
 def _known(table, case, field):
     reason = table.get((case, field))
-    return [pytest.mark.xfail(strict=True, reason=reason)] if reason else []
+    if not reason:
+        return []
+    # a TRIAL_COUNT xfail accepts only that difference, so it cannot hide another one
+    raises = TrialCountMismatch if reason is TRIAL_COUNT else None
+    return [pytest.mark.xfail(strict=True, reason=reason, raises=raises)]
 
 
 def _load(path):
@@ -200,7 +215,11 @@ def test_trial_fully_imaged_matches_matlab(name):
 # ---- real sessions (env-gated) -------------------------------------------------------------------------------
 
 REAL_DIR = os.environ.get("U19_SYNC_GOLDEN_DIR")
-REAL_KNOWN = {}
+# ef932 cut to 1 and 20 TIFFs stops in trial 3 and 97 of 179; the whole session and ef505 end in an aborted
+# trial, so MATLAB lists every trial.
+REAL_KNOWN = {
+    (f"ef932_20260807_{n}tif", f): TRIAL_COUNT for n in (1, 20) for f in SPAN_FIELDS[1:]
+}
 
 
 def _real_sessions():
