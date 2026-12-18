@@ -16,8 +16,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-
-from u19_pipeline.utils.imaging_behavior_sync import (
+from u19_alignment.imaging.clock import (
     behavior_page_window,
     frame_times_on_behavior_clock,
 )

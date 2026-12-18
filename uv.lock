@@ -18,6 +18,10 @@ exclude-newer = "0001-01-01T00:00:00Z" # This has no effect and is included for 
 exclude-newer-span = "P14D"
 
 [manifest]
+members = [
+    "u19-alignment",
+    "u19-pipeline",
+]
 constraints = [{ name = "zarr", specifier = "<3" }]
 
 [[package]]
@@ -6135,6 +6139,34 @@ wheels = [
 ]
 
 [[package]]
+name = "u19-alignment"
+version = "0.1.0"
+source = { editable = "packages/u19-alignment" }
+dependencies = [
+    { name = "numpy" },
+]
+
+[package.optional-dependencies]
+tiff = [
+    { name = "tifffile" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "numpy", specifier = ">=1.23" },
+    { name = "tifffile", marker = "extra == 'tiff'" },
+]
+provides-extras = ["tiff"]
+
+[package.metadata.requires-dev]
+dev = [{ name = "pytest", specifier = ">=8.0.0" }]
+
+[[package]]
 name = "u19-pipeline"
 version = "0.4.0"
 source = { editable = "." }
@@ -6149,6 +6181,7 @@ dependencies = [
     { name = "scikit-image" },
     { name = "scipy" },
     { name = "tables" },
+    { name = "u19-alignment" },
 ]
 
 [package.optional-dependencies]
@@ -6218,6 +6251,7 @@ requires-dist = [
     { name = "tables", specifier = ">=3.8" },
     { name = "tank-lab-to-nwb", marker = "python_full_version < '3.14' and extra == 'nwb'", git = "https://github.com/BrainCOGS/tank-lab-to-nwb?rev=61aab99b0385c5f6a1bd32fed05a025038f15dc0" },
     { name = "tifffile", marker = "extra == 'pipeline'" },
+    { name = "u19-alignment", editable = "packages/u19-alignment" },
 ]
 provides-extras = ["analysis", "pipeline", "nwb"]
 
