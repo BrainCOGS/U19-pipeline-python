@@ -33,7 +33,6 @@ from u19_alignment.i2c import (  # noqa: F401
 from u19_alignment.imaging.clock import (  # noqa: F401
     _OUTLIER_FLOOR_S,
     _OUTLIER_MADS,
-    behavior_page_window,
     behavior_times_by_page,
     frame_times_on_behavior_clock,
 )

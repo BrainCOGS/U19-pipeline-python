@@ -45,7 +45,6 @@ REEXPORTED = {
         "_trial_fully_imaged",
     ],
     u19_alignment.imaging.clock: [
-        "behavior_page_window",
         "behavior_times_by_page",
         "frame_times_on_behavior_clock",
         "_OUTLIER_FLOOR_S",
