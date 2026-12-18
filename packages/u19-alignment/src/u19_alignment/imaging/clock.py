@@ -392,8 +392,10 @@ def behavior_times_by_page(sync, log):
 
     A page gets a time when its first packet names a (block, trial, iteration)
     that the log holds, including the trial in progress when the log was
-    saved: ``trial.start + trial.time[iteration - 1]``. Original packet labels
-    are used even when partial trials have no frame span.
+    saved: ``trial.start + trial.time[iteration - 1]``. With
+    :class:`FileSyncInfo` files the original packet labels are used, even for
+    trials whose labels were cleared (partly imaged or aborted); other files
+    take the sync dict's labels, so those trials' pages get NaN.
     """
     clock = _clock(log)
     files = sync["files"]
