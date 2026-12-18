@@ -11,7 +11,9 @@ and the command line.
   ``getSyncInfo`` (U19-pipeline-matlab/utils/imagingSync/getSyncInfo.cpp).
 * :mod:`u19_alignment.imaging.labels`: :func:`sync_imaging_behavior`, a port of
   ``imaging_pipeline.SyncImagingBehavior.makeTuples``.
-* :mod:`u19_alignment.imaging.clock`: :func:`frame_times_on_behavior_clock`.
+* :mod:`u19_alignment.imaging.clock`: :func:`frame_times_on_behavior_clock`
+  (warns on failed quality checks and skips packets the log doesn't hold;
+  the NWB converter calls the same fit strictly).
 
 To replace :func:`parse_scanimage_sync` in tests, patch
 ``u19_alignment.imaging.labels.parse_scanimage_sync``, which is the name
@@ -31,7 +33,6 @@ from u19_alignment.i2c import (  # noqa: F401
 from u19_alignment.imaging.clock import (  # noqa: F401
     _OUTLIER_FLOOR_S,
     _OUTLIER_MADS,
-    _robust_linear_fit,
     behavior_page_window,
     behavior_times_by_page,
     frame_times_on_behavior_clock,
@@ -100,10 +101,14 @@ def _main(argv=None):
             )
     if log is not None:
         ts, slope, offset, res = frame_times_on_behavior_clock(sync, log)
-        print(
-            f"behavior-clock fit: slope={slope:.9f}, offset={offset:.3f}s, "
-            f"residual std={res * 1000:.1f} ms"
-        )
+        # one fit per acquisition and ViRMEn run; arrays when there are several
+        for s, o, r in zip(
+            np.atleast_1d(slope), np.atleast_1d(offset), np.atleast_1d(res), strict=True
+        ):
+            print(
+                f"behavior-clock fit: slope={s:.9f}, offset={o:.3f}s, "
+                f"residual std={r * 1000:.1f} ms"
+            )
         print(f"frame 1 behavior time: {ts[0]:.3f}s, last: {ts[-1]:.3f}s")
         retained = np.flatnonzero(blk > 0)
         if retained.size:

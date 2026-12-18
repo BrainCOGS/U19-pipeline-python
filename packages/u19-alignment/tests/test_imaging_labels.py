@@ -248,3 +248,27 @@ def test_partial_trial_packets_still_anchor_the_behavior_clock(run_sync):
     np.testing.assert_allclose(times, rows[:, 0])
     assert slope == pytest.approx(1)
     assert offset == pytest.approx(0, abs=1e-12)
+
+
+def test_partly_imaged_trials_are_returned(run_sync):
+    log = _log()
+    rows = _frames(log, lead=30)[: 30 + 2 * 50 + 10]
+    with pytest.warns(UserWarning, match="trial 3 was only partly imaged"):
+        sync = run_sync([_file(rows)], log)
+    assert sync["partly_imaged"] == [(1, 3)]
+
+
+def test_the_trial_in_progress_anchors_the_clock_but_gets_no_labels(run_sync):
+    """D7: packets of log.currentTrial match its saved iterations."""
+    log = _log()
+    log.currentTrial = SimpleNamespace(start=5 * 50 * DT, time=np.arange(50) * DT)
+    log.currentIt = 20
+    rows = _frames(log)
+    extra = np.array([(log.currentTrial.start + t,) * 2 + (1, 6, i) for i, t in
+                      enumerate(log.currentTrial.time[:20], start=1)])  # fmt: skip
+    rows = np.concatenate([rows, extra])
+    with pytest.warns(UserWarning, match="Nonexistent trial 6"):
+        sync = run_sync([_file(rows)], log)
+    assert not np.isin(sync["sync_behav_trial_by_im_frame"], 6).any()
+    behav_t = clock.behavior_times_by_page(sync, log)
+    np.testing.assert_allclose(behav_t[-20:], extra[:, 0])

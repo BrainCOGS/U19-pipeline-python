@@ -14,12 +14,19 @@ are directly comparable with existing database entries.
 """
 
 import warnings
+from dataclasses import dataclass
 from datetime import datetime
 
 import numpy as np
 
 from u19_alignment._util import _as_list
-from u19_alignment.imaging.headers import _RE_FILE_ACQ, parse_scanimage_sync
+from u19_alignment.behavior import IterationClock
+from u19_alignment.imaging.clock import AlignmentError
+from u19_alignment.imaging.headers import (
+    _RE_FILE_ACQ,
+    parse_scanimage_sync,
+    stitched_packets,
+)
 
 # for assuming that frames with no sync data are actually within some
 # abnormally long behavioral iteration (cfg.minBehaviorSecs in MATLAB)
@@ -41,38 +48,193 @@ def split_vec(x):
     return x[first], np.column_stack((first, last))
 
 
+def trial_fully_imaged(
+    iteration_times,
+    frames,
+    frame_times,
+    packet_times,
+    packet_iterations,
+    frame_period,
+    frame_acquisition=None,
+):
+    """Whether one acquisition ran from a trial's first logged iteration to its last, give or take one frame.
+
+    Port of ``trialFullyImaged.m`` (U19-pipeline-matlab#72). ``frames`` are
+    the (0-based) frames of the trial's span; ``packet_times`` and
+    ``packet_iterations`` are per frame, from its first packet (NaN time where
+    none). The median packet-minus-iteration offset places the trial on the
+    imaging clock, so the late first and end-of-trial packets don't move it.
+
+    ``frame_acquisition`` gives each frame's acquisition; as in MATLAB, a span
+    whose frames (all of them, with or without a packet) come from more than
+    one acquisition is not fully imaged. Without it, all frames are one
+    acquisition. A trial whose log has no iteration times can't be judged and
+    counts as imaged.
+    """
+    iteration_times = np.asarray(iteration_times, dtype="float64").ravel()
+    frames = np.asarray(frames, dtype=int)
+    times, iterations = packet_times[frames], packet_iterations[frames]
+    has = ~np.isnan(times) & (iterations >= 1) & (iterations <= iteration_times.size)
+    if not has.any():
+        return iteration_times.size == 0
+    offset = np.median(times[has] - iteration_times[iterations[has] - 1])
+    if frame_acquisition is None:
+        acquisition_times = frame_times
+    else:
+        acquisitions = np.unique(frame_acquisition[frames])
+        if acquisitions.size > 1:
+            return False
+        acquisition_times = frame_times[frame_acquisition == acquisitions[0]]
+    return bool(
+        acquisition_times[0] - frame_period <= offset + iteration_times[0]
+        and offset + iteration_times[-1] <= acquisition_times[-1] + frame_period
+    )
+
+
 def _trial_fully_imaged(
     trial, frames, frame_time, sync_time, sync_iter, frame_acq, frame_period
 ):
-    """Whether one acquisition's frames cover the whole of a behavior trial.
+    """:func:`trial_fully_imaged` for a log ``trial`` struct (the old signature)."""
+    return trial_fully_imaged(
+        trial.time, frames, frame_time, sync_time, sync_iter, frame_period, frame_acq
+    )
 
-    ``frames`` are the (0-based) frames labelled with the trial. Its packets,
-    matched to the logged iteration times, place the trial on the imaging
-    clock; the median offset ignores the late first and end-of-trial packets.
-    The trial counts as imaged if the acquisition its packets fall in ran from
-    its first to its last iteration, give or take one frame. A trial whose
-    log has no iteration times cannot be judged and counts as imaged.
+
+@dataclass(frozen=True)
+class FramePackets:
+    """Frames and packets for :func:`frame_labels`.
+
+    ``frames`` is a table (dict of per-frame arrays) with ``frame_number`` or
+    ``timestamp``, plus ``timestamp`` when labelling with a clock and
+    optionally ``acquisition_number``. ``packets`` is a table with
+    ``frame_index`` (0-based), ``timestamp``, ``block``, ``trial`` and
+    ``iteration``, in header order. The NWB converter's ``Acquisition`` has
+    the same two attributes.
     """
-    t = np.atleast_1d(np.asarray(trial.time, dtype=float))
-    itr = sync_iter[frames]
-    has = ~np.isnan(sync_time[frames]) & (itr >= 1) & (itr <= t.size)
-    if not has.any():
-        return t.size == 0
-    offset = np.median(sync_time[frames][has] - t[itr[has] - 1])
-    acqs = np.unique(frame_acq[frames[has]])
-    if acqs.size > 1:
-        return False
-    acq_time = frame_time[frame_acq == acqs[0]]
-    return (
-        acq_time[0] - frame_period <= offset + t[0]
-        and offset + t[-1] <= acq_time[-1] + frame_period
+
+    frames: dict
+    packets: dict
+
+
+def frame_labels(acquisition, trials_per_block, clock=None):
+    """Per frame, the behavior block, trial and iteration as SyncImagingBehavior stores them (0 = none).
+
+    ``acquisition`` has ``frames`` and ``packets`` tables (see
+    :class:`FramePackets`). This follows the canonical MATLAB:
+
+    * each frame takes its first packet's labels;
+    * interior frames with no packet repeat the last frame that had one,
+      but never across an acquisition boundary (frames' ``acquisition_number``);
+      frames before the first and after the last packet stay 0;
+    * in each contiguous run of a block, frames of the trial after the block's
+      last logged one (the trial running when ViRMEn stopped) are cleared and
+      listed under ``aborted``; a trial further past the log is an
+      :class:`AlignmentError`. Skipped when ``trials_per_block`` is None;
+    * with ``clock`` (an :class:`~u19_alignment.behavior.IterationClock` or
+      any ``(block, trial) -> (start, times)`` mapping), a logged trial that
+      imaging started or stopped partway through, or that spans two
+      acquisitions, is cleared too (:func:`trial_fully_imaged` over the frames
+      from the trial's first labelled frame to its last), and listed under
+      ``partly_imaged``, as U19-pipeline-matlab#72 does.
+
+    These labels mark which header received a packet, so at a trial's onset
+    the first labelled frame can have started just before the trial or run up
+    to a frame late. Use the frame timestamps to decide which frames fall in a
+    trial.
+
+    Returns a dict with ``block``, ``trial`` and ``iteration`` (int64 arrays,
+    one per frame) and the lists ``partly_imaged`` and ``aborted`` of
+    ``(block, trial)``.
+    """
+    frames = acquisition.frames
+    first_column = (
+        frames["frame_number"] if "frame_number" in frames else frames["timestamp"]
+    )
+    n_frames = np.size(first_column)
+    frame_acquisition = frames.get("acquisition_number")
+    if frame_acquisition is not None:
+        frame_acquisition = np.asarray(frame_acquisition)
+    labels = np.zeros((3, n_frames), dtype="int64")
+    packets = acquisition.packets
+    frame_index = np.asarray(packets["frame_index"], dtype="int64")
+    has_packet = np.zeros(n_frames, dtype=bool)
+    first = np.ones(frame_index.size, dtype=bool)
+    first[1:] = frame_index[1:] != frame_index[:-1]
+    for row, name in enumerate(("block", "trial", "iteration")):
+        labels[row, frame_index[first]] = np.asarray(packets[name])[first]
+    has_packet[frame_index[first]] = True
+    if has_packet.any():
+        with_packet = np.flatnonzero(has_packet)
+        interior = np.arange(with_packet[0], with_packet[-1] + 1)
+        latest = with_packet[np.searchsorted(with_packet, interior, side="right") - 1]
+        if frame_acquisition is not None:
+            # a packet-less start of a new acquisition can't inherit an old trial
+            same = frame_acquisition[interior] == frame_acquisition[latest]
+            interior, latest = interior[same], latest[same]
+        labels[:, interior] = labels[:, latest]
+
+    aborted = []
+    if trials_per_block is not None:
+        run_blocks, runs = split_vec(labels[0])
+        for block, (a, b) in zip(run_blocks.tolist(), runs, strict=True):
+            if block < 1:
+                continue
+            n_trials = (
+                trials_per_block[block - 1] if block <= len(trials_per_block) else 0
+            )
+            run_trials = labels[1, a : b + 1]
+            last_trial = int(run_trials.max())
+            if last_trial == n_trials + 1:
+                erase = np.flatnonzero(run_trials == last_trial) + a
+                labels[:, erase] = 0
+                if (block, last_trial) not in aborted:
+                    aborted.append((block, last_trial))
+            elif last_trial > n_trials:
+                raise AlignmentError(
+                    f"frames carry trial {last_trial} of block {block}, which has "
+                    f"only {n_trials} trials"
+                )
+
+    partly_imaged = []
+    if clock is not None and has_packet.any():
+        frame_times = np.asarray(frames["timestamp"], dtype="float64")
+        frame_period = (
+            float(np.median(np.diff(frame_times))) if frame_times.size > 1 else 0.0
+        )
+        packet_times = np.full(n_frames, np.nan)
+        packet_times[frame_index[first]] = np.asarray(packets["timestamp"])[first]
+        pairs = np.unique(labels[:2, labels[0] > 0], axis=1).T.tolist()
+        for block, trial in pairs:
+            in_trial = (labels[0] == block) & (labels[1] == trial)
+            # D10: the span runs from the trial's first labelled frame to its last
+            span = np.arange(np.argmax(in_trial), n_frames - np.argmax(in_trial[::-1]))
+            _, iteration_times = clock.get((block, trial), (None, np.empty(0)))
+            if not trial_fully_imaged(
+                iteration_times,
+                span,
+                frame_times,
+                packet_times,
+                labels[2],
+                frame_period,
+                frame_acquisition,
+            ):
+                labels[:, in_trial] = 0
+                partly_imaged.append((block, trial))
+    return dict(
+        block=labels[0],
+        trial=labels[1],
+        iteration=labels[2],
+        partly_imaged=partly_imaged,
+        aborted=aborted,
     )
 
 
 def sync_imaging_behavior(tif_files, log=None, min_behavior_secs=MIN_BEHAVIOR_SECS):
     """Synchronize a sequence of ScanImage TIFFs with a ViRMEn behavior log.
 
-    Port of imaging_pipeline.SyncImagingBehavior.makeTuples.
+    Port of imaging_pipeline.SyncImagingBehavior.makeTuples. The per-frame
+    labels come from :func:`frame_labels`; this adds the file stitching, the
+    checks and the MATLAB frame spans.
 
     Parameters
     ----------
@@ -85,8 +247,11 @@ def sync_imaging_behavior(tif_files, log=None, min_behavior_secs=MIN_BEHAVIOR_SE
     -------
     dict with the same fields (and 1-based index conventions) as the
     ``u19_imaging_pipeline.SyncImagingBehavior`` DataJoint table, plus
-    ``files``: the list of :class:`FileSyncInfo` used.
+    ``files``: the list of :class:`FileSyncInfo` used, and ``partly_imaged``:
+    the ``(block, trial)`` pairs cleared because imaging covered only part of
+    them.
     """
+    clock = IterationClock.from_log(log) if log is not None else None
     blocks = _as_list(log.block) if log is not None else None
 
     files = []
@@ -120,6 +285,10 @@ def sync_imaging_behavior(tif_files, log=None, min_behavior_secs=MIN_BEHAVIOR_SE
             offset = (info.epoch - ref_epoch).total_seconds()
             info.frame_time = info.frame_time + offset
             info.sync_time = info.sync_time + offset
+            if info.packets is not None:
+                info.packets = dict(
+                    info.packets, timestamp=info.packets["timestamp"] + offset
+                )
 
         info.clock_time = np.datetime64(info.epoch, "ms") + np.round(
             info.frame_time
@@ -145,9 +314,6 @@ def sync_imaging_behavior(tif_files, log=None, min_behavior_secs=MIN_BEHAVIOR_SE
     sync_global = np.concatenate(sync_global)
     frame_time = np.concatenate([f.frame_time for f in files])
     sync_time = np.concatenate([f.sync_time for f in files])
-    sync_block = np.concatenate([f.block for f in files])
-    sync_trial = np.concatenate([f.trial for f in files])
-    sync_iter = np.concatenate([f.iteration for f in files])
     frame_acq = np.concatenate([np.full(f.num_frames, f.acquisition) for f in files])
 
     if np.any(np.diff(frame_time) <= 0):
@@ -156,8 +322,9 @@ def sync_imaging_behavior(tif_files, log=None, min_behavior_secs=MIN_BEHAVIOR_SE
             "Are the file timestamps correct?"
         )
 
-    # ---- Patch frames with no sync info (forward-fill), omitting the
-    # ambiguous no-data stretches at the very beginning and end of the session
+    # ---- Frames with no sync info get forward-filled (in frame_labels),
+    # except the ambiguous no-data stretches at the very beginning and end of
+    # the session; warn about long ones
     no_sync_val, brackets = split_vec(np.isnan(sync_time).astype(int))
     interior = (
         (no_sync_val == 1)
@@ -174,42 +341,46 @@ def sync_imaging_behavior(tif_files, log=None, min_behavior_secs=MIN_BEHAVIOR_SE
             stacklevel=2,
         )
 
-    for a, b in zip(i1, i2, strict=True):
-        # A packet-less start of a new acquisition cannot inherit an old trial.
-        end = min(b + 1, np.searchsorted(frame_acq, frame_acq[a - 1], side="right"))
-        sync_block[a:end] = sync_block[a - 1]
-        sync_trial[a:end] = sync_trial[a - 1]
-        sync_iter[a:end] = sync_iter[a - 1]
+    labelled = frame_labels(
+        FramePackets(
+            frames=dict(
+                frame_number=sync_global,
+                timestamp=frame_time,
+                acquisition_number=frame_acq,
+            ),
+            packets=stitched_packets(files),
+        ),
+        clock.trials_per_block if clock is not None else None,
+        clock,
+    )
+    sync_block = labelled["block"]
+    sync_trial = labelled["trial"]
+    sync_iter = labelled["iteration"]
+
+    # ---- HACK (from MATLAB): forcibly terminated trials appear in the sync
+    # stream but not in the behavior log; frame_labels erased them
+    for j_block, max_trial in labelled["aborted"]:
+        n_trials = clock.trials_per_block[j_block - 1] if j_block <= len(blocks) else 0
+        warnings.warn(
+            f"Nonexistent trial {max_trial} recorded in imaging data for "
+            f"behavioral block {j_block} ({n_trials} trials); "
+            "will assume that it was aborted.",
+            stacklevel=2,
+        )
+    # trials that imaging only partly covered (it started or stopped during
+    # them, or they fall in a gap between acquisitions) get no span, like
+    # trials that were not imaged at all
+    for i_block, i_trial in labelled["partly_imaged"]:
+        warnings.warn(
+            f"Block {i_block} trial {i_trial} was only "
+            "partly imaged; it gets no frame span.",
+            stacklevel=2,
+        )
 
     if np.any((sync_block == 0) != (sync_trial == 0)):
         raise ValueError("Incompatible presence of block/trial synchronization info.")
 
-    # ---- HACK (from MATLAB): forcibly terminated trials appear in the sync
-    # stream but not in the behavior log; erase them
     if blocks is not None:
-        img_block, blk_brackets = split_vec(sync_block)
-        for j_block, (a, b) in zip(img_block, blk_brackets, strict=True):
-            if j_block < 1:
-                continue
-            n_trials = np.size(blocks[j_block - 1].trial)
-            max_trial = sync_trial[a : b + 1].max()
-            if max_trial == n_trials + 1:
-                warnings.warn(
-                    f"Nonexistent trial {max_trial} recorded in imaging data for "
-                    f"behavioral block {j_block} ({n_trials} trials); "
-                    "will assume that it was aborted.",
-                    stacklevel=2,
-                )
-                erase = np.flatnonzero(sync_trial[a : b + 1] == max_trial) + a
-                sync_block[erase] = 0
-                sync_trial[erase] = 0
-                sync_iter[erase] = 0
-            elif max_trial > n_trials:
-                raise ValueError(
-                    f"Trial {max_trial} recorded in imaging data for behavioral "
-                    f"block {j_block} which only has {n_trials} trials."
-                )
-
         # ---- Wall-clock sanity check: behavior block start times should line
         # up (in order) with the imaging wall-clock time of each block's first
         # frame.  (The MATLAB code additionally re-derives block indices with a
@@ -241,21 +412,64 @@ def sync_imaging_behavior(tif_files, log=None, min_behavior_secs=MIN_BEHAVIOR_SE
             if sorted(block_starts) != block_starts:
                 raise ValueError("Behavioral block start times are not sorted.")
 
-    # ---- Spans: first/last frame (1-based, over the concatenated frame axis)
-    # for each behavior block, trial and iteration
-    img_block, blk_brackets = split_vec(sync_block)
-    frame_period = np.median(np.diff(frame_time)) if frame_time.size > 1 else 0.0
+    span_by_block, span_by_trial, span_by_iter = frame_spans(
+        sync_block,
+        sync_trial,
+        sync_iter,
+        clock.trials_per_block if clock is not None else None,
+        # a block whose only imaged trials were partly imaged still lists them
+        also_blocks={block for block, _ in labelled["partly_imaged"]},
+    )
 
-    n_blocks = len(blocks) if blocks is not None else int(sync_block.max())
+    return {
+        "sync_im_frame": sync_frame,
+        "sync_im_frame_global": sync_global,
+        "sync_behav_block_by_im_frame": sync_block,
+        "sync_behav_trial_by_im_frame": sync_trial,
+        "sync_behav_iter_by_im_frame": sync_iter,
+        "sync_im_frame_span_by_behav_block": span_by_block,
+        "sync_im_frame_span_by_behav_trial": span_by_trial,
+        "sync_im_frame_span_by_behav_iter": span_by_iter,
+        "files": files,
+        "partly_imaged": labelled["partly_imaged"],
+    }
+
+
+def frame_spans(
+    sync_block, sync_trial, sync_iter, trials_per_block=None, also_blocks=()
+):
+    """The MATLAB frame spans of each behavior block, trial and iteration.
+
+    From the per-frame labels of :func:`frame_labels` (cleared trials have
+    none). Spans are 1-based ``[first, last]`` frames over the concatenated
+    frame axis; a block or trial with no frames gets a ``(0, 2)`` array. A
+    trial's span runs from its first labelled frame to its last. Iteration
+    spans keep MATLAB's quirk of being one greater than the absolute frame
+    index (see below). ``trials_per_block`` (from the log) sets how many
+    blocks and trials get an entry; without it, the largest labels do.
+    As in MATLAB, only blocks with labelled frames add their trials to the
+    trial and iteration lists; ``also_blocks`` adds blocks whose frames were
+    all cleared (every imaged trial partly imaged), with empty spans.
+
+    Returns ``(span_by_block, span_by_trial, span_by_iter)``; the trial and
+    iteration lists run over all blocks' trials in order.
+    """
+    img_block, blk_brackets = split_vec(sync_block)
+    n_blocks = (
+        len(trials_per_block) if trials_per_block is not None else int(sync_block.max())
+    )
     span_by_block = [np.zeros((0, 2), dtype=np.int64)] * n_blocks
     span_by_trial = []
     span_by_iter = []
 
     for i_block in range(1, n_blocks + 1):
         run = np.flatnonzero(img_block == i_block)
-        if run.size == 0:
+        if run.size == 0 and i_block not in also_blocks:
             continue
-        a, b = blk_brackets[run[0], 0], blk_brackets[run[-1], 1]
+        if run.size:
+            a, b = blk_brackets[run[0], 0], blk_brackets[run[-1], 1]
+        else:
+            a, b = 0, -1
 
         # One block may resume after packet-less frames at an acquisition restart.
         block_trials = np.where(
@@ -264,9 +478,9 @@ def sync_imaging_behavior(tif_files, log=None, min_behavior_secs=MIN_BEHAVIOR_SE
         trial_vals, trial_brackets = split_vec(block_trials)
         trial_brackets = trial_brackets + a  # absolute 0-based
         n_trials = (
-            np.size(blocks[i_block - 1].trial)
-            if blocks is not None
-            else int(trial_vals.max())
+            trials_per_block[i_block - 1]
+            if trials_per_block is not None
+            else int(trial_vals.max(initial=0))
         )
         trial_span = [np.zeros((0, 2), dtype=np.int64)] * n_trials
         for t_val, (ta, tb) in zip(trial_vals, trial_brackets, strict=True):
@@ -274,32 +488,6 @@ def sync_imaging_behavior(tif_files, log=None, min_behavior_secs=MIN_BEHAVIOR_SE
                 previous = trial_span[t_val - 1]
                 first = previous[0] if previous.size else ta + 1
                 trial_span[t_val - 1] = np.array([first, tb + 1])  # 1-based
-
-        # trials that imaging only partly covered (it started or stopped
-        # during them, or they fall in a gap between acquisitions) get no span,
-        # like trials that were not imaged at all
-        if blocks is not None:
-            trials = _as_list(blocks[i_block - 1].trial)
-            for i_trial, tspan in enumerate(trial_span):
-                if tspan.size and not _trial_fully_imaged(
-                    trials[i_trial],
-                    np.arange(tspan[0] - 1, tspan[1]),
-                    frame_time,
-                    sync_time,
-                    sync_iter,
-                    frame_acq,
-                    frame_period,
-                ):
-                    warnings.warn(
-                        f"Block {i_block} trial {i_trial + 1} was only "
-                        "partly imaged; it gets no frame span.",
-                        stacklevel=2,
-                    )
-                    erase = (sync_block == i_block) & (sync_trial == i_trial + 1)
-                    sync_block[erase] = 0
-                    sync_trial[erase] = 0
-                    sync_iter[erase] = 0
-                    trial_span[i_trial] = np.zeros((0, 2), dtype=np.int64)
 
         # Block spans cover only frames retained for behavioral analysis.
         retained = np.flatnonzero(sync_block == i_block)
@@ -333,14 +521,4 @@ def sync_imaging_behavior(tif_files, log=None, min_behavior_secs=MIN_BEHAVIOR_SE
 
         span_by_trial.extend(trial_span)
 
-    return {
-        "sync_im_frame": sync_frame,
-        "sync_im_frame_global": sync_global,
-        "sync_behav_block_by_im_frame": sync_block,
-        "sync_behav_trial_by_im_frame": sync_trial,
-        "sync_behav_iter_by_im_frame": sync_iter,
-        "sync_im_frame_span_by_behav_block": span_by_block,
-        "sync_im_frame_span_by_behav_trial": span_by_trial,
-        "sync_im_frame_span_by_behav_iter": span_by_iter,
-        "files": files,
-    }
+    return span_by_block, span_by_trial, span_by_iter

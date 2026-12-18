@@ -50,7 +50,6 @@ REEXPORTED = {
         "frame_times_on_behavior_clock",
         "_OUTLIER_FLOOR_S",
         "_OUTLIER_MADS",
-        "_robust_linear_fit",
     ],
 }
 

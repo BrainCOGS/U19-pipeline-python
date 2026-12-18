@@ -262,16 +262,19 @@ clock — that is exactly what `frame_times_on_behavior_clock` computes:
 
 ```python
 from u19_pipeline.utils.imaging_behavior_sync import (
-    sync_imaging_behavior, load_behavior_log, frame_times_on_behavior_clock)
+    sync_imaging_behavior,
+    load_behavior_log,
+    frame_times_on_behavior_clock,
+)
 from neuroconv.datainterfaces import ScanImageImagingInterface
 from pynwb import TimeSeries
 
-log  = load_behavior_log(behavior_mat)
+log = load_behavior_log(behavior_mat)
 sync = sync_imaging_behavior(tif_files, log)
 timestamps, slope, offset, res = frame_times_on_behavior_clock(sync, log)
 
 interface = ScanImageImagingInterface(file_path=tif_files[0])
-interface.set_aligned_timestamps(timestamps)     # imaging now on ViRMEn clock
+interface.set_aligned_timestamps(timestamps)  # imaging now on ViRMEn clock
 nwbfile = interface.create_nwbfile(metadata=...)  # TwoPhotonSeries w/ timestamps
 
 # trials table straight from the spans / behavior log
@@ -611,3 +614,37 @@ Against the frame that contains each trial's start:
 - **Analyses that cut trials with the DataJoint spans** have up to one frame of
   onset jitter (20 ms at 50 Hz, ~70 ms on the mesoscope). The spans keep
   matching production on purpose, so they are left as they are here.
+
+## 10. One implementation with the NWB converter (2026-12-18)
+
+The fit and the labels now live once, in `packages/u19-alignment`, and both
+this pipeline and the NWB converter (tank-lab-to-nwb) call them. They took the
+converter's semantics, with these choices:
+
+- **Fit** (`u19_alignment.imaging.clock.fit_clock`): every packet, not only
+  the first of each frame; ScanImage time regressed on elapsed time and
+  inverted; each trial's first iteration left out (its packet is always
+  late); rejection as in section 8, until the kept set stops changing.
+- **Quality checks**: at most 100 ppm between the clocks, at most 5 % of the
+  fitted packets rejected, and the 1st and 95th percentiles of the fitted
+  packets' residuals within 10 ms. The 95th, not the 99th: on Mark Ioffe's
+  rig ScanImage stamps packets in ~10 ms steps (residuals spread +-5 ms) and
+  ~1 % of packets arrive 10 ms to 1 s late during stalls, so the 99th
+  percentile sat at 9 to 11 ms in all 40 of his sessions although the fits
+  were good. Packets are never early, so the 1st percentile catches a line
+  that is wrong. `frame_times_on_behavior_clock` warns instead of raising
+  (`strict=False`).
+- **One fit per ScanImage acquisition and per ViRMEn clock run.** Each
+  acquisition restarts the ScanImage clock; a ViRMEn restart within one log
+  (m73 2023-06-18, block 3) restarts the elapsed clock. With several,
+  `frame_times_on_behavior_clock` returns arrays of slopes and offsets.
+- **The trial in progress** when the log was saved (`log.currentTrial`,
+  `log.currentIt` iterations) anchors the fit; its frames still get no labels.
+- **Partial trials** follow `trialFullyImaged.m` for the acquisition test (all
+  frames of the trial's span count) and keep the first..last span.
+- `sync_imaging_behavior` also returns `partly_imaged`, the `(block, trial)`
+  pairs it cleared.
+
+The stored fields (labels and spans) did not change on the sample session
+(1, 20 and 45 files); frame times moved by at most 0.03 ms.
+

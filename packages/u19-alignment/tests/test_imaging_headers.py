@@ -46,3 +46,29 @@ def test_first_packet_of_each_frame(tmp_path):
     np.testing.assert_array_equal(info.block, [0, 1, 1])
     np.testing.assert_array_equal(info.trial, [0, 1, 1])
     np.testing.assert_array_equal(info.iteration, [0, 1, 3])
+
+
+def test_every_packet_is_kept_for_the_fit(tmp_path):
+    path = tmp_path / "scan_00001_00001.tif"
+    frames = [
+        [("0.005", "1,0,1,0,1,0"), ("0.01", "1,0,1,0,2,0")],
+        [],
+        [("0.21", "1,0,1,0,3,0"), ("0.22", "1,0,1,0,4,0"), ("0.23", "1,0,1,0,5,0")],
+    ]
+    with tifffile.TiffWriter(path) as tif:
+        for i, packets in enumerate(frames):
+            tif.write(
+                np.zeros((4, 4), dtype=np.int16),
+                description=_description(i, packets),
+                metadata=None,
+                contiguous=False,
+            )
+
+    info = parse_scanimage_sync(path)
+
+    np.testing.assert_array_equal(info.packets["frame_index"], [0, 0, 2, 2, 2])
+    np.testing.assert_allclose(
+        info.packets["timestamp"], [0.005, 0.01, 0.21, 0.22, 0.23]
+    )
+    np.testing.assert_array_equal(info.packets["iteration"], [1, 2, 3, 4, 5])
+    np.testing.assert_array_equal(info.iteration, [1, 0, 3])

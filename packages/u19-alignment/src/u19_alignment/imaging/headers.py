@@ -3,7 +3,9 @@
 Port of ``getSyncInfo`` (U19-pipeline-matlab/utils/imagingSync/getSyncInfo.cpp),
 with tifffile instead of a libtiff MEX: parses each ScanImage TIFF frame's
 ImageDescription tag and extracts ``acquisitionNumbers``, ``epoch``,
-``frameTimestamps_sec`` and the first ``I2CData`` packet.
+``frameTimestamps_sec`` and the first ``I2CData`` packet of each frame, as
+``getSyncInfo`` does. It also keeps every packet (:attr:`FileSyncInfo.packets`)
+for the clock fit, which uses them all.
 
 Reading TIFFs needs the ``tiff`` extra (tifffile).
 """
@@ -37,24 +39,36 @@ class FileSyncInfo:
     iteration: np.ndarray  # per-frame iteration number, 0 if no packet
     num_frames: int = 0
     clock_time: np.ndarray = field(default=None)  # absolute frame times (datetime64)
+    # Every I2C packet of the file, not only each frame's first: a table (dict of
+    # arrays) with frame_index (0-based, in this file), timestamp (same clock as
+    # frame_time), block, trial and iteration. None when not read from a TIFF.
+    packets: dict = field(default=None)
 
     def __post_init__(self):
         self.num_frames = len(self.frame_time)
 
 
-def parse_scanimage_sync(tif_path):
+def parse_scanimage_sync(tif_path, *, strict=False):
     """Extract per-frame sync metadata from a ScanImage TIFF.
 
     Port of getSyncInfo.cpp: for every frame (TIFF page) read the
     ImageDescription tag and pull out the frame timestamp and the *first*
     I2C packet, if any.  Frames without a packet get sync_time = NaN and
-    block/trial/iteration = 0.
+    block/trial/iteration = 0. Every packet also goes into
+    :attr:`FileSyncInfo.packets`.
+
+    By default this accepts what getSyncInfo accepts: packets of any whole
+    number of uint16 values (the first three are block, trial, iteration)
+    and unreadable packet text is skipped; a later packet of a frame that
+    can't be decoded is left out of ``packets``. ``strict=True`` applies the
+    decoder's checks (:mod:`u19_alignment.i2c`) to every packet.
     """
     import tifffile
 
     tif_path = str(tif_path)
     n_values = None
     frame_time, sync_time, data_rows = [], [], []
+    packet_rows = []  # (frame_index, timestamp, block, trial, iteration)
     acquisition, epoch = None, None
 
     with tifffile.TiffFile(tif_path) as tif:
@@ -86,11 +100,11 @@ def parse_scanimage_sync(tif_path):
                 )
             frame_time.append(float(m.group(1)))
 
-            packets = find_i2c_packets(desc)
+            packets = find_i2c_packets(desc, strict=strict)
             if packets:
                 # MATLAB getSyncInfo retains only the first packet of a frame
                 ts, byte_str = packets[0]
-                values = decode_i2c_bytes(byte_str)
+                values = decode_i2c_bytes(byte_str, strict=strict)
                 if n_values is None:
                     n_values = len(values)
                 elif len(values) != n_values:
@@ -100,9 +114,20 @@ def parse_scanimage_sync(tif_path):
                     )
                 sync_time.append(float(ts))
                 data_rows.append(values)
+                if values.size >= I2C_VALUES_PER_PACKET:
+                    packet_rows.append((i_page, float(ts), *values[:3].tolist()))
             else:
                 sync_time.append(np.nan)
                 data_rows.append(None)
+            for ts, byte_str in packets[1:]:
+                try:
+                    extra = decode_i2c_bytes(byte_str, strict=strict)
+                except ValueError:
+                    if strict:
+                        raise
+                    continue
+                if extra.size >= I2C_VALUES_PER_PACKET:
+                    packet_rows.append((i_page, float(ts), *extra[:3].tolist()))
 
     n_frames = len(frame_time)
     if n_values is None:
@@ -121,6 +146,16 @@ def parse_scanimage_sync(tif_path):
                 data[i] = row
         block, trial, iteration = data[:, 0], data[:, 1], data[:, 2]
 
+    columns = list(zip(*packet_rows, strict=True)) or [()] * 5
+    packet_table = {
+        name: np.array(column, dtype="float64" if name == "timestamp" else "int64")
+        for name, column in zip(
+            ("frame_index", "timestamp", "block", "trial", "iteration"),
+            columns,
+            strict=True,
+        )
+    }
+
     return FileSyncInfo(
         movie_file=tif_path,
         acquisition=acquisition,
@@ -130,4 +165,30 @@ def parse_scanimage_sync(tif_path):
         block=block.copy(),
         trial=trial.copy(),
         iteration=iteration.copy(),
+        packets=packet_table,
+    )
+
+
+def stitched_packets(files):
+    """One packet table for consecutive files, with ``frame_index`` over all their frames.
+
+    Uses every packet when the files carry them (:attr:`FileSyncInfo.packets`),
+    otherwise each frame's first packet, from the per-frame fields.
+    """
+    if all(f.packets is not None for f in files):
+        tables, offset = [], 0
+        for f in files:
+            tables.append(
+                dict(f.packets, frame_index=f.packets["frame_index"] + offset)
+            )
+            offset += f.num_frames
+        return {name: np.concatenate([t[name] for t in tables]) for name in tables[0]}
+    sync_time = np.concatenate([f.sync_time for f in files])
+    has = np.flatnonzero(~np.isnan(sync_time))
+    return dict(
+        frame_index=has,
+        timestamp=sync_time[has],
+        block=np.concatenate([f.block for f in files])[has],
+        trial=np.concatenate([f.trial for f in files])[has],
+        iteration=np.concatenate([f.iteration for f in files])[has],
     )
