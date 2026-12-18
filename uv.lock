@@ -23,6 +23,7 @@ members = [
     "u19-pipeline",
 ]
 constraints = [{ name = "zarr", specifier = "<3" }]
+overrides = [{ name = "u19-alignment", extras = ["tiff"], editable = "packages/u19-alignment" }]
 
 [[package]]
 name = "acres"
@@ -5819,7 +5820,7 @@ wheels = [
 [[package]]
 name = "tank-lab-to-nwb"
 version = "0.4.0"
-source = { git = "https://github.com/BrainCOGS/tank-lab-to-nwb?rev=61aab99b0385c5f6a1bd32fed05a025038f15dc0#61aab99b0385c5f6a1bd32fed05a025038f15dc0" }
+source = { git = "https://github.com/BrainCOGS/tank-lab-to-nwb?rev=d885b30c47fc5125640d634db9491de9d31910e7#d885b30c47fc5125640d634db9491de9d31910e7" }
 dependencies = [
     { name = "dandi", version = "0.82.0", source = { registry = "https://pypi.org/simple" } },
     { name = "h5py" },
@@ -5837,6 +5838,7 @@ dependencies = [
     { name = "scipy" },
     { name = "spikeinterface" },
     { name = "tifffile" },
+    { name = "u19-alignment", extra = ["tiff"] },
 ]
 
 [[package]]
@@ -6151,11 +6153,6 @@ tiff = [
     { name = "tifffile" },
 ]
 
-[package.dev-dependencies]
-dev = [
-    { name = "pytest" },
-]
-
 [package.metadata]
 requires-dist = [
     { name = "numpy", specifier = ">=1.23" },
@@ -6181,7 +6178,7 @@ dependencies = [
     { name = "scikit-image" },
     { name = "scipy" },
     { name = "tables" },
-    { name = "u19-alignment" },
+    { name = "u19-alignment", extra = ["tiff"] },
 ]
 
 [package.optional-dependencies]
@@ -6249,7 +6246,7 @@ requires-dist = [
     { name = "six", marker = "extra == 'pipeline'" },
     { name = "suite2p", marker = "extra == 'pipeline'" },
     { name = "tables", specifier = ">=3.8" },
-    { name = "tank-lab-to-nwb", marker = "python_full_version < '3.14' and extra == 'nwb'", git = "https://github.com/BrainCOGS/tank-lab-to-nwb?rev=61aab99b0385c5f6a1bd32fed05a025038f15dc0" },
+    { name = "tank-lab-to-nwb", marker = "python_full_version < '3.14' and extra == 'nwb'", git = "https://github.com/BrainCOGS/tank-lab-to-nwb?rev=d885b30c47fc5125640d634db9491de9d31910e7" },
     { name = "tifffile", marker = "extra == 'pipeline'" },
     { name = "u19-alignment", editable = "packages/u19-alignment" },
 ]

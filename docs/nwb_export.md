@@ -9,8 +9,9 @@ effort (issue #111) as this document was written — see the note at the end of
 
 This document has two audiences: someone who needs to run (or debug) an
 export job, and someone who needs to add a new data modality to the pipeline.
-For the imaging-specific sync mechanics, this document defers to
-`docs/imaging_behavior_sync.md` rather than repeating it.
+For the alignment (imaging and ephys sync, the clock convention), this document
+defers to [packages/u19-alignment/docs/alignment.md](../packages/u19-alignment/docs/alignment.md)
+rather than repeating it.
 
 ## 1. Pipeline stages
 
@@ -179,13 +180,15 @@ process_nwb_conversion
 
 ## 3. Imaging specifics
 
-**Alignment is the converter's.** It matches each I2C `[block, trial, iteration]`
-packet in the TIFF headers to its logged iteration, fits a line from ViRMEn's
-clock to ScanImage's, and puts every frame on the file's clock. Its method,
-limits and the checks against the production MATLAB sync are in the
-converter's `docs/imaging-timing.md`. Nothing here computes frame times.
-`u19_pipeline/utils/imaging_behavior_sync.py` stays for the DataJoint sync
-table; the export doesn't use it.
+**Alignment is u19_alignment's, run by the converter.** The converter matches
+each I2C `[block, trial, iteration]` packet in the TIFF headers to its logged
+iteration, fits one line per acquisition and ViRMEn clock run, and labels
+frames, all with `u19_alignment` (this repo's `packages/u19-alignment`, strict
+quality checks), the same code the DataJoint sync table uses. The method, the
+quality check and the label rules are in
+[packages/u19-alignment/docs/alignment.md](../packages/u19-alignment/docs/alignment.md);
+what lands in the file is in the converter's `docs/imaging-timing.md`. Nothing
+here computes frame times.
 
 **What a file holds.** Behavior plus one acquisition: every field of view and
 plane, each its own `TwoPhotonSeries` on its own frame times, and every frame,
@@ -216,18 +219,10 @@ under several parameter sets), `imaging_data` (`"raw"` or `"suite2p"`) and
 
 ## 4. The clock convention
 
-- **Imaging sessions use the ViRMEn behavior clock.** The converter starts the
-  file at `log.session.start`, moved earlier by whole microseconds if imaging
-  began before it, so that no frame has a negative time. The ViRMEn clock
-  restarting within a session is refused.
-- **Never align through wall clocks.** The ScanImage and ViRMEn PCs disagreed by
-  0.15 to 0.96 s across the sessions checked. Alignment is content-based,
-  through the I2C packets.
-- **Ephys exports align behavior onto the ephys clock** (`BehaviorSync`, read
-  in `query_metadata`). A job with both imaging and ephys is refused with
-  `NotImplementedError`: one clock for both hasn't been decided. Decide and
-  write that rule down before the first DANDI upload of such a session, since
-  published timestamps are effectively permanent.
+Moved to [alignment.md, "The clock convention"](../packages/u19-alignment/docs/alignment.md#the-clock-convention).
+In short: imaging files are on the ViRMEn clock (each ViRMEn clock run keeps its
+own offset), ephys files put behavior on the probe clock, wall clocks are never
+used, and a job with both imaging and ephys is refused.
 
 ## 5. The `tank-lab-to-nwb` dependency
 
@@ -246,6 +241,12 @@ uv sync --extra nwb
   `tests/nwb_export/test_imaging_conversion.py`.
 - **The converter supports Python 3.12 and 3.13 only**, so the extra is skipped
   on 3.14.
+- **u19-alignment resolves to this repo's workspace copy.** The converter
+  depends on `u19-alignment` from git (a U19 commit), which uv would otherwise
+  refuse as a second URL for a workspace member. `[tool.uv] override-dependencies
+  = ["u19-alignment[tiff]"]` makes every requirement of it resolve to the
+  workspace source. Overrides also drop the member's `dev` group from the lock,
+  so the package's CI adds pytest with `uv run --with pytest`.
 - **uv doesn't inherit a dependency's sources or constraints.** The pin
   therefore repeats the converter's `ndx-tank-metadata` git tag and its
   `zarr<3` constraint. Drop each when the converter drops it.
@@ -266,5 +267,5 @@ uv sync --extra nwb
 | Validators / size estimators | `u19_pipeline/nwb_production_utils.py` |
 | Schema / job submission API | `u19_pipeline/nwb_production.py` |
 | DANDI upload client | `u19_pipeline/nwb_export/dandi/upload_client.py` |
-| Imaging-behavior sync for the DataJoint table | `docs/imaging_behavior_sync.md` |
+| Alignment (imaging and ephys sync, clock convention) | `packages/u19-alignment/docs/alignment.md` |
 | Imaging alignment used by the export | `docs/imaging-timing.md` in `tank-lab-to-nwb` |
