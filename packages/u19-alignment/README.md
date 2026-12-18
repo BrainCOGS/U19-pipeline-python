@@ -5,6 +5,9 @@ I2C packets ViRMEn sends to ScanImage, reading the sync fields of ScanImage
 TIFF headers, fitting the imaging clock to the behavior clock, and labelling
 frames with behavior block/trial/iteration.
 
+How the alignment works, the rules and their history:
+[docs/alignment.md](docs/alignment.md).
+
 It depends only on numpy, and never imports datajoint or `u19_pipeline`, so
 other tools (such as the NWB converter) can use it on its own. Reading TIFF
 headers needs the `tiff` extra (`tifffile`).

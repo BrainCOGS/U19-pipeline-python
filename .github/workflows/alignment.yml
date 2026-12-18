@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   # The u19-alignment workspace package on its own: only its own dependencies
-  # (numpy, tifffile from the `tiff` extra, pytest), without u19-pipeline or
+  # (numpy, tifffile from the `tiff` extra, and pytest for the tests), without u19-pipeline or
   # datajoint, on every Python version requires-python allows.
   alignment:
     name: u19-alignment (Python ${{ matrix.python-version }})
@@ -51,5 +51,8 @@ jobs:
           sys.exit(f"installed but should not be: {present}" if present else 0)
           '
 
+      # The root pyproject's override-dependencies (u19-alignment[tiff], so the
+      # converter's git requirement of it resolves to this workspace copy) keeps
+      # the member's dev group out of the lock, so pytest is added here.
       - name: Run tests
-        run: uv run --no-sync pytest -rs
+        run: uv run --no-sync --with 'pytest>=8.0.0' pytest -rs

@@ -42,10 +42,16 @@ def _saved_iterations(log):
     return (count, trial) if count > 0 else (0, None)
 
 
-def _block_runs(trials, trials_per_block):
-    """Each block's ViRMEn clock run: a new run starts where the elapsed clock goes back."""
+def _block_runs(trials, trials_per_block, in_progress=None):
+    """Each block's ViRMEn clock run: a new run starts where the elapsed clock goes back.
+
+    The trial in progress counts as its block's last trial, so a restart into a
+    block that holds only that trial still starts a new run.
+    """
     runs, run, previous_end = [], 1, None
     for block, n_trials in enumerate(trials_per_block, start=1):
+        if in_progress is not None and in_progress[0] == block:
+            n_trials = in_progress[1]
         if n_trials:
             first_start, first_times = trials[(block, 1)]
             last_start, last_times = trials[(block, n_trials)]
@@ -109,7 +115,10 @@ class IterationClock(Mapping):
             start, times = _start_and_times(current)
             trials[in_progress] = (start, times[:count])
         return cls(
-            trials, trials_per_block, in_progress, _block_runs(trials, trials_per_block)
+            trials,
+            trials_per_block,
+            in_progress,
+            _block_runs(trials, trials_per_block, in_progress),
         )
 
     def __getitem__(self, key):
