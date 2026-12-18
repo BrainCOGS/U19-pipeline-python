@@ -77,21 +77,22 @@ def assert_same(got, want, field):
 
 # Known differences, (case, field) -> reason. Strict: each must still fail.
 D8_D9 = (
-    "D8/D9: acquisition 2 opens with packet-less frames. MATLAB forward-fills block 1's last trial into them, so "
-    "that trial's frames span two acquisitions and trialFullyImaged drops it. Python stops the fill at the "
-    "acquisition boundary and tests only frames with a packet, so it keeps the trial."
+    "D8: acquisition 2 opens with packet-less frames. MATLAB forward-fills block 1's last trial into them, so "
+    "that trial's span covers two acquisitions and trialFullyImaged drops it. Python follows MATLAB's "
+    "trialFullyImaged (D9: every frame of the span counts) but stops the fill at the acquisition boundary "
+    "(owner decision 3), so the trial's span stays in acquisition 1 and the trial is kept."
 )
 D10 = (
     "D10: a trial with two label runs. MATLAB keeps the last run as the trial's span; Python spans first start to "
     "last end. Kept on purpose (owner decision); MATLAB gets a follow-up."
 )
 TRIAL_COUNT = (
-    "NEW (not in the D-list): MATLAB lists max(trial label seen in the block) trial spans per block "
+    "N1, kept on purpose (owner decision): MATLAB lists max(trial label seen in the block) trial spans per block "
     "(trial = cell(max(trialIndex), 1)); Python lists every trial of the log. When imaging stops before the "
     "block ends, MATLAB's list is shorter, so the flat trial and iteration span lists differ in length."
 )
 SINGLE_RUN = (
-    "NEW (not in the D-list): every frame carries one block label (a single label run). MATLAB's wall-clock "
+    "N2, a MATLAB bug; Python kept on purpose (owner decision): every frame carries one block label (a single label run). MATLAB's wall-clock "
     "block check calls binarySearch on one run start, which returns +-Inf, so blockIndex is NaN and makeTuples "
     "skips the block: no partial-trial check, no trial spans, labels kept. Python has no such check, so it "
     "erases the partial trial and lists the block's trials."
@@ -180,11 +181,8 @@ def test_sync_matches_matlab(python_synthetic, case, field):
     assert_same(python_synthetic[case][field], golden_field(z, field), field)
 
 
-FUNCTION_KNOWN = {
-    "packetless_frames_of_next_acquisition": (
-        "D9: MATLAB takes the acquisitions of all the trial's frames; Python only of frames with a packet."
-    ),
-}
+# D9 (packetless_frames_of_next_acquisition) follows MATLAB since the unified alignment, so it has no xfail.
+FUNCTION_KNOWN = {}
 
 
 def _function_cases():

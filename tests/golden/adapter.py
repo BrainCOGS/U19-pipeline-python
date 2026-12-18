@@ -1,18 +1,19 @@
 """The one place the golden tests call the Python imaging<->behavior sync.
 
-The sync lives in ``u19_pipeline.utils.imaging_behavior_sync`` today and is meant to move to ``u19_alignment``
-(chunk C1). Point these functions at the new API then; the tests take MATLAB's argument and output conventions
-(1-based frames, the eight SyncImagingBehavior fields) and need no change.
+The sync lives in the ``u19_alignment`` package (``packages/u19-alignment``); the DataJoint-facing
+``u19_pipeline.utils.imaging_behavior_sync`` re-exports it and loads the behavior log. The tests take MATLAB's
+argument and output conventions (1-based frames, the eight SyncImagingBehavior fields) and need no change when
+the API moves: only this file does.
 """
 
 from __future__ import annotations
 
 import warnings
 from datetime import datetime
-from types import SimpleNamespace
 from unittest import mock
 
 import numpy as np
+from u19_alignment.imaging import headers, labels
 
 from u19_pipeline.utils import imaging_behavior_sync as ibs
 
@@ -44,7 +45,7 @@ def python_sync(tiffs, log_path):
     log = ibs.load_behavior_log(log_path)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        sync = ibs.sync_imaging_behavior([str(t) for t in tiffs], log)
+        sync = labels.sync_imaging_behavior([str(t) for t in tiffs], log)
     return _fields(sync)
 
 
@@ -54,7 +55,7 @@ def python_sync_frames(acquisitions, log):
     the same epoch); ``log`` a ``log`` struct as scipy loads it (``.block[i].trial[j].time``, ``.start``)."""
     epoch = datetime(2026, 1, 1)
     files = {
-        f"scan_{a['acquisition']:05d}_00001.tif": ibs.FileSyncInfo(
+        f"scan_{a['acquisition']:05d}_00001.tif": headers.FileSyncInfo(
             movie_file=f"scan_{a['acquisition']:05d}_00001.tif",
             acquisition=a["acquisition"],
             epoch=epoch,
@@ -66,18 +67,19 @@ def python_sync_frames(acquisitions, log):
         )
         for a in acquisitions
     }
+    # sync_imaging_behavior reads the TIFFs through the name in u19_alignment.imaging.labels
     with (
-        mock.patch.object(ibs, "parse_scanimage_sync", files.__getitem__),
+        mock.patch.object(labels, "parse_scanimage_sync", files.__getitem__),
         warnings.catch_warnings(),
     ):
         warnings.simplefilter("ignore")
-        sync = ibs.sync_imaging_behavior(list(files), log)
+        sync = labels.sync_imaging_behavior(list(files), log)
     return _fields(sync)
 
 
 def python_header(tiff):
     """getSyncInfo's outputs for one TIFF: acquisition, epoch (6 numbers), frame and packet times, data (3, n)."""
-    info = ibs.parse_scanimage_sync(tiff)
+    info = headers.parse_scanimage_sync(tiff)
     e = info.epoch
     epoch = [e.year, e.month, e.day, e.hour, e.minute, e.second + e.microsecond / 1e6]
     data = np.vstack([info.block, info.trial, info.iteration])
@@ -89,13 +91,13 @@ def python_trial_fully_imaged(
 ):
     """trialFullyImaged with MATLAB's arguments (``frames`` 1-based)."""
     return bool(
-        ibs._trial_fully_imaged(
-            SimpleNamespace(time=np.asarray(iter_time, dtype=float)),
+        labels.trial_fully_imaged(
+            np.asarray(iter_time, dtype=float),
             np.asarray(frames, dtype=np.int64) - 1,
             np.asarray(frame_time, dtype=float),
             np.asarray(sync_time, dtype=float),
             np.asarray(sync_iter, dtype=np.int64),
-            np.asarray(frame_acq, dtype=np.int64),
             float(frame_period),
+            np.asarray(frame_acq, dtype=np.int64),
         )
     )
