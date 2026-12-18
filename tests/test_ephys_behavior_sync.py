@@ -6,7 +6,12 @@ from pathlib import Path
 import numpy as np
 import pytest
 from scipy.io import loadmat
-from u19_alignment.ephys.clock import behavior_timestamps, edge_seconds, probe_sync
+from u19_alignment.ephys.clock import (
+    behavior_timestamps,
+    iteration_edges,
+    iteration_times,
+    probe_sync,
+)
 from u19_alignment.ephys.pulses import get_idx_trial_start, rising_edges
 
 from u19_pipeline.utils import ephys_utils
@@ -183,6 +188,7 @@ def test_ryan_onebox_reference_session():
         ephys_utils.read_sync_wave_edges(ap_path, prefix_meta),
         ap_edges[ap_edges < prefix_samples],
     )
+    # The one method (I36), as the converter runs it: the piecewise sync map, and each iteration at its own pulse.
     fit = probe_sync(
         ap_edges,
         ap_rate,
@@ -190,16 +196,19 @@ def test_ryan_onebox_reference_session():
         obx_edges,
         rate,
         int(meta["firstSample"]),
-        knot_spacing=np.inf,
     )
-    drift_ppm = (1 / fit.linear_slope - 1) * 1e6
+    drift_ppm = fit.rate_difference_ppm
     assert (ap_edges.size, obx_edges.size, fit.n_edges) == (4402, 4403, 4402)
-    assert drift_ppm == pytest.approx(4.66, abs=0.02)
-    assert fit.residual_us["max"] < 320
+    # I38: negative, the probe's clock runs fast against the OneBox (20.35 ms ahead at the end).
+    assert drift_ppm == pytest.approx(-4.656, abs=0.005)
+    assert fit.residual_us["max"] < 60 < 250 < fit.linear_residual_us["max"]
 
-    times = behavior_timestamps(
-        [fit.to_probe(edge_seconds(t, rate)) for t in measured], expected
+    edges = iteration_edges(
+        result.iteration_idx_vector, trial, iteration, result.mode, rate
     )
+    np.testing.assert_array_equal(np.concatenate(edges), rising_edges(iteration))
+    seconds = iteration_times(result.iteration_idx_vector, edges, rate)
+    times = behavior_timestamps([fit.to_probe(t) for t in seconds], expected)
     assert times.size == 218488 and np.all(np.diff(times) > 0)
     with h5py.File(session / "SpikeBehavTSs.mat", "r") as handle:
         ryan = np.asarray(handle["itertime_sess"]).ravel()
@@ -220,7 +229,8 @@ def test_ryan_onebox_reference_session():
         f"Ryan trials={len(expected)} iterations={times.size} drift={drift_ppm:.4f} ppm"
     )
     print(
-        f"Linear fit residual std/max (us)={fit.residual_us['std']:.3f}/{fit.residual_us['max']:.3f}"
+        f"Map residual std/max (us)={fit.residual_us['std']:.3f}/{fit.residual_us['max']:.3f}; "
+        f"one line {fit.linear_residual_us['std']:.3f}/{fit.linear_residual_us['max']:.3f}"
     )
     print(
         f"Ryan minus pulse-to-imec (ms), min/p1/p50/p99/max={np.percentile(errors_ms, [0, 1, 50, 99, 100])}"

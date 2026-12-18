@@ -185,3 +185,33 @@ def test_single_line_inverse_maps_sync_seconds_into_probe_seconds():
     np.testing.assert_allclose(
         clock.sync_seconds_to_probe("imec0", sync), probe, rtol=0, atol=1e-10
     )
+
+
+# Every 100th paired 1 Hz sync edge of Ryan Cho's a2a_217_dual 2026-01-21 session, plus the last: imec0 AP samples
+# (CatGT's xd_384_6_500.txt, imSampRate 30000, firstSample 1281610) and OneBox samples (SY bit 6, obSampRate 30303,
+# firstSample 1294548).
+RYAN_AP_EDGES = [27248, 3027265, 6027282, 9027299, 12027316, 15027334, 18027352, 21027370, 24027387, 27027403, 30027421, 33027438, 36027455, 39027473, 42027490, 45027507, 48027524, 51027542, 54027559, 57027577, 60027594, 63027611, 66027628, 69027645, 72027662, 75027680, 78027697, 81027714, 84027731, 87027748, 90027765, 93027782, 96027799, 99027815, 102027832, 105027847, 108027863, 111027879, 114027894, 117027910, 120027926, 123027942, 126027958, 129027973, 132027990, 132057990]  # fmt: skip
+RYAN_OBX_EDGES = [27523, 3057826, 6088129, 9118432, 12148735, 15179038, 18209341, 21239644, 24269947, 27300250, 30330553, 33360856, 36391159, 39421462, 42451765, 45482068, 48512371, 51542674, 54572977, 57603280, 60633583, 63663886, 66694190, 69724493, 72754796, 75785099, 78815402, 81845705, 84876008, 87906311, 90936614, 93966917, 96997220, 100027523, 103057826, 106088129, 109118432, 112148735, 115179038, 118209341, 121239644, 124269947, 127300250, 130330553, 133360856, 133391159]  # fmt: skip
+
+
+def test_drift_sign_on_ryans_session():
+    """I38: the probe's sample / imSampRate clock runs fast against the OneBox; the map pulls probe times earlier."""
+    ap, obx = np.array(RYAN_AP_EDGES), np.array(RYAN_OBX_EDGES)
+    # Between the first and last edge the probe counts more seconds than the OneBox.
+    assert (ap[-1] - ap[0]) / 30000 - (obx[-1] - obx[0]) / 30303 == pytest.approx(
+        0.02034, abs=0.0001
+    )
+    fit = probe_sync(ap, 30000, 1281610, obx, 30303, 1294548)
+    assert fit.linear_slope < 1
+    assert fit.rate_difference_ppm == pytest.approx(-4.65, abs=0.02)
+    last = ap[-1] / 30000
+    assert (fit(last) - last) * 1e3 == pytest.approx(-20.35, abs=0.05)
+    assert fit.to_probe(fit(last)) == pytest.approx(last, abs=1e-9)
+
+
+def test_drift_sign_on_a_fast_probe():
+    sync = np.arange(0.3, 600, 1.0)
+    probe = sync * (1 + 5e-6)  # the probe counts 5 us more per second
+    fit = fit_sync(probe, sync)
+    assert fit.rate_difference_ppm == pytest.approx(-5, abs=1e-3)
+    assert fit(probe[-1]) < probe[-1]

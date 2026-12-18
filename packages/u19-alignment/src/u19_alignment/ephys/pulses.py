@@ -149,20 +149,62 @@ def mode_offsets(mode, rate):
     return int(rate * after / 1000), int(rate * before / 1000)
 
 
-def _pulse_edges_by_trial(trial_starts, iteration_line, rate):
+# How far before its trial TTL a first-iteration pulse may still be moved into its trial when the log's counts say it
+# belongs there (_settle_boundaries). Seen: 4.65 ms (Ryan Cho, 2026-01-21), 6.20 and 7.42 ms (recording 888).
+# ViRMEn's previous iteration is about one frame (16.7 ms) earlier still.
+MAX_FIRST_PULSE_LEAD_SECONDS = 0.010
+
+
+def _settle_boundaries(cuts, edges, trial_rises, logged, rate):
+    """Move single pulses across trial boundaries where that makes both trials' counts equal the log's.
+
+    The fixed 6 ms boundary misplaces a first-iteration pulse that leads its trial TTL by more (recording 888: 6.20 and
+    7.42 ms), which leaves one trial a pulse over and the next a pulse short. Only that exact pattern is repaired, only
+    for a pulse within MAX_FIRST_PULSE_LEAD_SECONDS before the trial TTL, and only when both trials then match. Every
+    other mismatch is left for the count check to refuse.
+    """
+    reach = int(rate * MAX_FIRST_PULSE_LEAD_SECONDS)
+    cuts = cuts.copy()
+    if len(logged) and cuts.size and cuts[0] > 0:
+        # The first trial has no previous trial to take its early pulse; one short with a pulse just ahead gets it.
+        end = cuts[1] if cuts.size > 1 else edges.size
+        if (
+            end - cuts[0] == logged[0] - 1
+            and edges[cuts[0] - 1] >= trial_rises[0] - reach
+        ):
+            cuts[0] -= 1
+    for t in range(1, min(len(logged), cuts.size)):
+        end = cuts[t + 1] if t + 1 < cuts.size else edges.size
+        before, after = cuts[t] - cuts[t - 1], end - cuts[t]
+        over = (before, after) == (logged[t - 1] + 1, logged[t] - 1)
+        under = (before, after) == (logged[t - 1] - 1, logged[t] + 1)
+        if over and edges[cuts[t] - 1] >= trial_rises[t] - reach:
+            cuts[t] -= 1
+        elif under and edges[cuts[t]] < trial_rises[t]:
+            cuts[t] += 1
+    return cuts
+
+
+def _pulse_edges_by_trial(trial_starts, iteration_line, rate, logged=None):
     # The first iteration can lead the trial TTL. Use the same boundary for
     # both adjacent trials so no edge can be dropped or assigned twice.
     window_start, _ = mode_offsets("pulse_signal", rate)
     edges = rising_edges(iteration_line)
     cuts = np.searchsorted(edges, trial_starts + 1 + window_start)
+    if logged is not None:
+        cuts = _settle_boundaries(cuts, edges, trial_starts + 1, logged, rate)
     ends = np.append(cuts[1:], edges.size)[: cuts.size]
     return [edges[start:end] for start, end in zip(cuts, ends, strict=True)]
 
 
-def pulse_iteration_edges(trial_line, iteration_line, rate):
-    """Return per-trial iteration TTL rises, including the real first iteration."""
+def pulse_iteration_edges(trial_line, iteration_line, rate, logged=None):
+    """Return per-trial iteration TTL rises, including the real first iteration.
+
+    `logged` is each logged trial's iteration count; with it, a first-iteration pulse that leads its trial TTL by more
+    than the 6 ms window is moved into its trial when both trials' counts then match the log.
+    """
     trial_starts, _ = get_idx_trial_start(trial_line)
-    return _pulse_edges_by_trial(trial_starts, iteration_line, rate)
+    return _pulse_edges_by_trial(trial_starts, iteration_line, rate, logged)
 
 
 def get_iteration_sample_vector_from_digital_lines_pulses(
@@ -192,7 +234,10 @@ def get_iteration_sample_vector_from_digital_lines_pulses(
     after, before = mode_offsets(mode, nidq_sampling_rate)
     if mode == "pulse_signal":
         measured_edges = _pulse_edges_by_trial(
-            trial_starts, iteration_pulse_signal, nidq_sampling_rate
+            trial_starts,
+            iteration_pulse_signal,
+            nidq_sampling_rate,
+            [np.size(times) for times in behavior_time_vector],
         )
         # BehaviorSync keeps the trial TTL at iteration 1. The pure edge API
         # above exposes all measured iteration TTLs for probe-clock alignment.
@@ -464,7 +509,7 @@ def fix_missing_iteration_trials(
 
         # iteration_dict['framenumber_vector_samples'][new_iter_start[-1]:start_iteration_next_trial] = new_iter_start.shape[0]
 
-        return iteration_dict
+    return iteration_dict
 
 
 def _separated_peaks(values, height, distance):
@@ -1177,7 +1222,13 @@ def sync_evaluation_process2(synced_time_vector, behavior_time_vector):
 def main_ephys_fix_sync_code(
     iter_start_idx, iter_times_idx, behavior_time, nidq_sampling_rate
 ):
+    """The pipeline's fix path. It refuses (-1) whenever the detected counts differ from the log's.
 
+    pipeline_sync calls it only after the counts failed, so there it always refuses: fixed_sync_status is never 1.
+    Before, it replaced long runs of measured pulses with ViRMEn-borrowed times: on recording 888 its stored
+    vectors drop 4,176 measured pulses for 40 missing ones, and on Ryan Cho's 2026-01-21 session it shifted three
+    trials by an iteration (I8).
+    """
     counts = assert_iteration_samples_count(iter_start_idx, behavior_time)
     if any(counts):
         return -1, dict(iter_start_idx=iter_start_idx, iter_times_idx=iter_times_idx)
