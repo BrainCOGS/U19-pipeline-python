@@ -52,8 +52,10 @@ from u19_alignment.imaging.labels import (  # noqa: F401
     sync_imaging_behavior,
 )
 
-# The old private name of the decoder.
-_decode_i2c_bytes = decode_i2c_bytes
+
+def _decode_i2c_bytes(byte_str):
+    """The old private decoder: any whole number of uint16 values, as getSyncInfo reads them."""
+    return decode_i2c_bytes(byte_str, strict=False)
 
 
 def load_behavior_log(mat_path):

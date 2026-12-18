@@ -64,8 +64,14 @@ def test_old_path_reexports_the_package_object(module, name):
 
 
 def test_old_private_decoder_name_still_works():
-    assert ibs._decode_i2c_bytes is u19_alignment.i2c.decode_i2c_bytes
     np.testing.assert_array_equal(ibs._decode_i2c_bytes("1,0,1,0,83,2"), [1, 1, 595])
+
+
+def test_old_private_decoder_name_keeps_its_lenient_decoding():
+    """The old decoder took any whole number of uint16 values, as getSyncInfo does."""
+    np.testing.assert_array_equal(
+        ibs._decode_i2c_bytes("1,0,2,0,3,0,4,0"), [1, 2, 3, 4]
+    )
 
 
 DT = 0.02
