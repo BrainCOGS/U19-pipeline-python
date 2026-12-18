@@ -156,3 +156,55 @@ def test_curated_clusters_iteration_times_are_one_sample_before_the_index():
     flat = np.concatenate([np.asarray(v) for v in result.iteration_idx_vector])
     # Every iteration but the session's first, at its index minus one sample.
     assert np.array_equal(times, (flat[1:] - 1) / NIDQ_RATE)
+
+
+def _pulse_lines(leads_ms, rate=30303.0, iterations=40, period=0.0167):
+    """Trial and iteration lines with one pulse per iteration, the first leading its trial pulse by leads_ms."""
+    starts = (
+        (np.arange(len(leads_ms)) * (iterations * period + 0.5) + 0.2) * rate
+    ).astype(int)
+    trial = np.zeros(int(starts[-1] + rate), np.uint8)
+    iteration = np.zeros_like(trial)
+    pulses, behavior = [], np.empty(len(leads_ms), dtype=object)
+    for t, (start, lead) in enumerate(zip(starts, leads_ms, strict=True)):
+        trial[start : start + 170] = 1
+        rises = (
+            start
+            - int(lead * rate / 1000)
+            + (np.arange(iterations) * period * rate).astype(int)
+        )
+        for rise in rises:
+            iteration[rise : rise + 70] = 1
+        pulses.append(rises)
+        behavior[t] = (np.arange(iterations) * period).reshape(-1, 1)
+    return trial, iteration, rate, behavior, pulses
+
+
+def test_a_first_pulse_beyond_the_6_ms_window_stays_in_its_trial():
+    """Recording 888 has first-iteration pulses 6.20 and 7.42 ms ahead of their trial pulse."""
+    trial, iteration, rate, behavior, pulses = _pulse_lines([3.0, 7.42, -2.0, 6.2])
+    result = ps.pipeline_sync(trial, iteration, rate, behavior)
+    assert (result.mode, result.regular_sync_status) == ("pulse_signal", 1)
+    for stored, true in zip(result.iteration_idx_vector, pulses, strict=True):
+        assert np.array_equal(stored[1:], true[1:] - 1)
+
+
+def test_the_first_trials_early_pulse_is_kept():
+    trial, iteration, rate, behavior, _ = _pulse_lines([7.42, 3.0])
+    result = ps.pipeline_sync(trial, iteration, rate, behavior)
+    assert result.regular_sync_status == 1
+    assert [np.size(v) for v in result.iteration_idx_vector] == [40, 40]
+
+
+def test_a_pulse_too_far_ahead_is_not_moved():
+    trial, iteration, rate, behavior, _ = _pulse_lines([3.0, 12.0])
+    result = ps.pipeline_sync(trial, iteration, rate, behavior)
+    assert (result.regular_sync_status, result.fixed_sync_status) == (0, -1)
+
+
+def test_a_missing_pulse_is_not_hidden_by_moving_a_boundary():
+    trial, iteration, rate, behavior, pulses = _pulse_lines([7.42, 7.42, 3.0])
+    gone = pulses[2][5]
+    iteration[gone : gone + 70] = 0
+    result = ps.pipeline_sync(trial, iteration, rate, behavior)
+    assert (result.regular_sync_status, result.fixed_sync_status) == (0, -1)
