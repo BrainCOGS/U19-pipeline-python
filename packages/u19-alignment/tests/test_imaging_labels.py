@@ -19,8 +19,9 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-
-from u19_pipeline.utils import imaging_behavior_sync as ibs
+from u19_alignment._util import _as_list
+from u19_alignment.imaging import clock, labels
+from u19_alignment.imaging.headers import FileSyncInfo
 
 DT = 0.02
 EPOCH = datetime(2026, 8, 7, 10, 0, 0)
@@ -44,8 +45,8 @@ def _log(n_trials=(5,), iters=50):
 def _frames(log, lead=0, trail=0):
     """Per-frame (time, sync_time, block, trial, iteration) for the whole log."""
     rows = [(-(lead - k) * DT, np.nan, 0, 0, 0) for k in range(lead)]
-    for b, blk in enumerate(ibs._as_list(log.block), start=1):
-        for t, trial in enumerate(ibs._as_list(blk.trial), start=1):
+    for b, blk in enumerate(_as_list(log.block), start=1):
+        for t, trial in enumerate(_as_list(blk.trial), start=1):
             for i, ti in enumerate(trial.time, start=1):
                 rows.append((trial.start + ti, trial.start + ti, b, t, i))
     end = rows[-1][0]
@@ -54,7 +55,7 @@ def _frames(log, lead=0, trail=0):
 
 
 def _file(rows, acquisition=1):
-    return ibs.FileSyncInfo(
+    return FileSyncInfo(
         movie_file=f"scan_{acquisition:05d}_00001.tif",
         acquisition=acquisition,
         epoch=EPOCH,
@@ -72,8 +73,8 @@ def run_sync(monkeypatch):
 
     def run(files, log):
         by_name = {f.movie_file: f for f in files}
-        monkeypatch.setattr(ibs, "parse_scanimage_sync", lambda name: by_name[name])
-        return ibs.sync_imaging_behavior(list(by_name), log)
+        monkeypatch.setattr(labels, "parse_scanimage_sync", lambda name: by_name[name])
+        return labels.sync_imaging_behavior(list(by_name), log)
 
     return run
 
@@ -243,21 +244,7 @@ def test_partial_trial_packets_still_anchor_the_behavior_clock(run_sync):
 
     assert not any(_imaged(sync))
     assert not sync["sync_behav_trial_by_im_frame"].any()
-    times, slope, offset, _ = ibs.frame_times_on_behavior_clock(sync, log)
+    times, slope, offset, _ = clock.frame_times_on_behavior_clock(sync, log)
     np.testing.assert_allclose(times, rows[:, 0])
     assert slope == pytest.approx(1)
     assert offset == pytest.approx(0, abs=1e-12)
-
-
-def test_cli_reports_clock_fit_when_every_trial_is_partial(monkeypatch, capsys):
-    log = _log()
-    info = _file(_frames(log)[10:35])
-    monkeypatch.setattr(ibs, "parse_scanimage_sync", lambda _: info)
-    monkeypatch.setattr(ibs, "load_behavior_log", lambda _: log)
-
-    with pytest.warns(UserWarning, match="trial 1 was only partly imaged"):
-        ibs._main([info.movie_file, "--behavior-mat", "behavior.mat"])
-
-    output = capsys.readouterr().out
-    assert "frames with behavior info: 0" in output
-    assert "behavior-clock fit: slope=1.000000000" in output

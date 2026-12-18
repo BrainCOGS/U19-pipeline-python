@@ -21,7 +21,9 @@ dependencies = [
     "scipy",
     "tables>=3.8",
     "astropy>=6.0",
-    "openpyxl"
+    "openpyxl",
+    # Behavior <-> recording alignment, numpy only (packages/u19-alignment).
+    "u19-alignment",
 ]
 requires-python = ">=3.12"
 
@@ -86,7 +88,11 @@ exclude-newer = "14 days"
 # tank-lab-to-nwb's own constraint says; uv doesn't take a dependency's constraints.
 constraint-dependencies = ["zarr<3"]
 
+[tool.uv.workspace]
+members = ["packages/u19-alignment"]
+
 [tool.uv.sources]
+u19-alignment = { workspace = true }
 # Pinned to a commit. Bump it when the converter changes; the export calls
 # tank_lab_to_nwb.imaging.convert.convert_session and .suite2p.convert_suite2p.
 tank-lab-to-nwb = { git = "https://github.com/BrainCOGS/tank-lab-to-nwb", rev = "61aab99b0385c5f6a1bd32fed05a025038f15dc0" }

@@ -89,7 +89,7 @@ The `U19-pipeline_python` repository defines the DataJoint tables for the U19 pr
   ```bash
   conda activate <environment_name>
   cd U19-pipeline_python
-  pip install -e .
+  pip install -e packages/u19-alignment -e .
   python initial_conf.py
   ```
   or
