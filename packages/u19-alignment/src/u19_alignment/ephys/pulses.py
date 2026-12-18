@@ -509,7 +509,7 @@ def fix_missing_iteration_trials(
 
         # iteration_dict['framenumber_vector_samples'][new_iter_start[-1]:start_iteration_next_trial] = new_iter_start.shape[0]
 
-        return iteration_dict
+    return iteration_dict
 
 
 def _separated_peaks(values, height, distance):
@@ -1222,6 +1222,13 @@ def sync_evaluation_process2(synced_time_vector, behavior_time_vector):
 def main_ephys_fix_sync_code(
     iter_start_idx, iter_times_idx, behavior_time, nidq_sampling_rate
 ):
+    """The pipeline's fix path. It refuses (-1) whenever the detected counts differ from the log's.
+
+    pipeline_sync calls it only after the counts failed, so there it always refuses: fixed_sync_status is never 1.
+    Before, it replaced long runs of measured pulses with ViRMEn-borrowed times: on recording 888 its stored
+    vectors drop 4,176 measured pulses for 40 missing ones, and on Ryan Cho's 2026-01-21 session it shifted three
+    trials by an iteration (I8).
+    """
     counts = assert_iteration_samples_count(iter_start_idx, behavior_time)
     if any(counts):
         return -1, dict(iter_start_idx=iter_start_idx, iter_times_idx=iter_times_idx)
