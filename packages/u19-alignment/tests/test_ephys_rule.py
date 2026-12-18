@@ -208,3 +208,23 @@ def test_a_missing_pulse_is_not_hidden_by_moving_a_boundary():
     iteration[gone : gone + 70] = 0
     result = ps.pipeline_sync(trial, iteration, rate, behavior)
     assert (result.regular_sync_status, result.fixed_sync_status) == (0, -1)
+
+
+def test_each_iteration_is_timed_by_its_own_pulse_by_default():
+    """The first iteration too: its own pulse, not the trial pulse the pipeline stores as its index."""
+    from u19_alignment.ephys.clock import ITERATION_TIME
+
+    assert ITERATION_TIME == "edge"
+    trial, iteration, rate, behavior, pulses = _pulse_lines([4.65, -4.26, 7.42])
+    result = ps.pipeline_sync(trial, iteration, rate, behavior)
+    edges = iteration_edges(
+        result.iteration_idx_vector, trial, iteration, result.mode, rate
+    )
+    for found, true in zip(edges, pulses, strict=True):
+        assert np.array_equal(found, true)
+    times = iteration_times(result.iteration_idx_vector, edges, rate)
+    for got, true in zip(times, pulses, strict=True):
+        assert np.array_equal(got, (true - 0.5) / rate)
+    # The pipeline index stays the trial pulse, as BehaviorSync stores it.
+    stored = iteration_times(result.iteration_idx_vector, edges, rate, "pipeline_index")
+    assert stored[0][0] == result.trial_idx_vector[0] / rate

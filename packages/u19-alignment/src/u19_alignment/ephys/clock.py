@@ -4,11 +4,18 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .pulses import pipeline_index_lag
+from .pulses import pipeline_index_lag, pulse_iteration_edges
 
 # The defaults, until the lab decides. Each is one line.
+# Probe clock: a piecewise-linear map (knots KNOT_SPACING_SECONDS apart) fitted to the paired 1 Hz sync edges. On Ryan
+# Cho's 2026-01-21 session (4,402 edges, OneBox 30303 Hz vs imec0 30000 Hz) it leaves 15.8 us RMS / 50.7 us max, near
+# the 13.5 us floor of the two streams' sample steps; one line leaves 113 us RMS / 309 us max (slow wander, not
+# quantization). Fitted to the 147 edges in 1.25 s windows every 30 s, it is within 17 us of the all-edge map.
 PROBE_CLOCK = "sync_edges"
-ITERATION_TIME = "pipeline_index"
+# Iteration time: the edge of each iteration's own pulse, not the pipeline's stored index. In pulse_signal mode the
+# index puts every trial's first iteration at the trial TTL, -4.65 to +4.26 ms from its own pulse (Ryan Cho
+# 2026-01-21), far above the probe map's residual; in counter_bit0 mode later indices sit 1 ms before their edges.
+ITERATION_TIME = "edge"
 PROBE_CLOCKS = ("sync_edges", "meta_rates", "params_rate")
 ITERATION_TIMES = ("pipeline_index", "edge")
 
@@ -276,20 +283,32 @@ def transitions(line):
 
 
 def iteration_edges(iteration_idx_vector, trial_line, iteration_line, mode, rate):
-    """Per trial, the edge each pipeline iteration index was found from, or -1 where the index isn't at an edge.
+    """Per trial, the edge that times each iteration, or -1 where the pipeline's index isn't at an edge.
 
     The pipeline stores indices a fixed few samples before their edges (`pipeline_index_lag`); this finds the edge. An
-    index the pipeline's fix path borrowed from ViRMEn's logged times has no edge there and gets -1, so it can't pass for
-    a measurement.
+    index borrowed from ViRMEn's logged times has no edge there and gets -1, so it can't pass for a measurement.
+
+    The pipeline stores the trial TTL as every trial's first iteration. In pulse_signal mode the first iteration has its
+    own pulse, -4.65 to +4.26 ms from the trial TTL on Ryan Cho's 2026-01-21 session (median -1.96 ms; every one of the
+    286 more than 1 ms away), so that pulse is its edge whenever the trial's other indices are exactly its measured
+    pulses. Otherwise (counter_bit0, or a trial whose indices aren't all pulses) it is the trial TTL's edge.
     """
     first_lag, later_lag = pipeline_index_lag(mode, rate)
-    trial_line = np.asarray(trial_line)
-    trial_edges, iteration_changes = (
-        np.flatnonzero(trial_line[1:] > trial_line[:-1]) + 1,
-        transitions(iteration_line),
-    )
+    trial_line, iteration_line = np.asarray(trial_line), np.asarray(iteration_line)
+    trial_edges = np.flatnonzero(trial_line[1:] > trial_line[:-1]) + 1
+    if mode == "pulse_signal":
+        # One pulse per iteration: only rises are iterations. A fall can't time one.
+        iteration_changes = np.flatnonzero(iteration_line[1:] > iteration_line[:-1]) + 1
+        measured = pulse_iteration_edges(
+            trial_line,
+            iteration_line,
+            rate,
+            [np.size(indices) for indices in iteration_idx_vector],
+        )
+    else:
+        iteration_changes, measured = transitions(iteration_line), []
     out = []
-    for indices in iteration_idx_vector:
+    for trial, indices in enumerate(iteration_idx_vector):
         indices = np.asarray(indices, dtype=np.int64).ravel()
         lags = np.full(indices.size, later_lag)
         if indices.size:
@@ -297,7 +316,11 @@ def iteration_edges(iteration_idx_vector, trial_line, iteration_line, mode, rate
         candidates = indices + lags
         found = np.isin(candidates, iteration_changes)
         if indices.size:
-            found[0] = np.isin(candidates[0], trial_edges)
+            own = measured[trial] if trial < len(measured) else np.zeros(0, np.int64)
+            if own.size == indices.size and np.array_equal(own[1:], candidates[1:]):
+                candidates[0], found[0] = own[0], True
+            else:
+                found[0] = np.isin(candidates[0], trial_edges)
         out.append(np.where(found, candidates, -1))
     return out
 
