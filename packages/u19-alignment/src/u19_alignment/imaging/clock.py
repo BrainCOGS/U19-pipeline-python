@@ -107,15 +107,15 @@ def fit_clock(times, elapsed, iterations, *, strict=True):
     minimum warn (:class:`AlignmentWarning`) instead of raising; fewer than two
     usable packets is always an :class:`AlignmentError`.
     """
-    times, elapsed, iterations = (np.asarray(v) for v in (times, elapsed, iterations))
-    times = times.astype("float64")
-    elapsed = elapsed.astype("float64")
+    times = np.asarray(times, dtype="float64")
+    elapsed = np.asarray(elapsed, dtype="float64")
     failures = []
-    eligible = iterations > 1
-    if eligible.sum() < 2:
+    eligible = np.asarray(iterations) > 1
+    n_eligible = int(eligible.sum())
+    if n_eligible < 2:
         raise AlignmentError(
             "Not enough synchronized frames to fit a clock mapping: only "
-            f"{eligible.sum()} usable I2C packets match the log"
+            f"{n_eligible} usable I2C packets match the log"
         )
     if times.size < MIN_PACKETS:
         _fail(
@@ -124,9 +124,9 @@ def fit_clock(times, elapsed, iterations, *, strict=True):
             strict,
             failures,
         )
-    elif eligible.sum() < MIN_PACKETS:
+    elif n_eligible < MIN_PACKETS:
         _fail(
-            f"only {eligible.sum()} usable I2C packets match the log; "
+            f"only {n_eligible} usable I2C packets match the log; "
             f"{MIN_PACKETS} are needed",
             strict,
             failures,
@@ -156,10 +156,10 @@ def fit_clock(times, elapsed, iterations, *, strict=True):
             strict,
             failures,
         )
-    n_rejected = int(eligible.sum() - keep.sum())
-    if n_rejected > MAX_REJECTED_FRACTION * eligible.sum():
+    n_rejected = n_eligible - int(keep.sum())
+    if n_rejected > MAX_REJECTED_FRACTION * n_eligible:
         _fail(
-            f"{n_rejected} of {eligible.sum()} packets are off the line, so one line "
+            f"{n_rejected} of {n_eligible} packets are off the line, so one line "
             "doesn't fit this session",
             strict,
             failures,
@@ -295,23 +295,17 @@ def fit_frame_times(
     times = np.full(frame_time.size, np.nan)
     frame_run = np.zeros(frame_time.size, dtype=int)
     fits, errors = {}, []
-
-    def failed(message):
-        error = AlignmentError(message)
-        if strict:
-            raise error
-        errors.append(error)
-        warnings.warn(message, AlignmentWarning, stacklevel=3)
-
     for acquisition in np.unique(frame_acquisition).tolist():
         in_acquisition = packet_acquisition == acquisition
         sub = {name: column[in_acquisition] for name, column in packets.items()}
         elapsed = match_packets(sub, clock, on_unmatched=on_unmatched)
         matched = ~np.isnan(elapsed)
         if not matched.any():
-            failed(
+            _fail(
                 "Not enough synchronized frames to fit a clock mapping: no I2C "
-                f"packet of acquisition {acquisition} matches the log"
+                f"packet of acquisition {acquisition} matches the log",
+                strict,
+                errors,
             )
             continue
         packet_run = np.array([run_of(int(block)) for block in sub["block"]], dtype=int)
@@ -330,7 +324,11 @@ def fit_frame_times(
                     if max(getattr(clock, "block_runs", None) or [1]) > 1
                     else ""
                 )
-                failed(f"{where} can't be put on the behavior clock: {error}")
+                _fail(
+                    f"{where} can't be put on the behavior clock: {error}",
+                    strict,
+                    errors,
+                )
         frames = np.flatnonzero(frame_acquisition == acquisition)
         anchors = sub["frame_index"][matched]
         latest = np.searchsorted(anchors, frames, side="right") - 1
@@ -343,7 +341,7 @@ def fit_frame_times(
             times[these] = fit.to_elapsed(frame_time[these])
             frame_run[these] = run
     if not fits:
-        raise errors[0]
+        raise AlignmentError(errors[0])
     return FrameTimes(times=times, run=frame_run, fits=fits)
 
 
