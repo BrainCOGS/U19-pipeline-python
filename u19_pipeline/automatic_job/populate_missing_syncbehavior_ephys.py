@@ -45,8 +45,13 @@ not_sync_recs2 = not_sync_recs2.sort_values(by="session_date", ascending=False)
 not_sync_recs2["rec_key"] = not_sync_recs2["recording_id"].apply(get_rec_key_dict)
 not_sync_recs2 = not_sync_recs2.reset_index(drop=True)
 
+failures = 0
 for i in range(not_sync_recs2.shape[0]):
     try:
         ep.BehaviorSync.populate(not_sync_recs2.loc[i, "rec_key"])
     except Exception as e:
+        failures += 1
         print(e)
+
+if failures:
+    raise RuntimeError(f"Failed to populate {failures} behavior sync recordings")

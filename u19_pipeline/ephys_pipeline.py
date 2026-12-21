@@ -166,7 +166,6 @@ def create_lfp_trace(cat_gt_script, recording_directory, probe_directory):
 
     print(cat_gt_command)
     p = subprocess.Popen(cat_gt_command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    p.wait()
     stdout, stderr = p.communicate()
 
     print("stdout", stdout)

@@ -1,0 +1,213 @@
+# ty configuration (https://docs.astral.sh/ty/). This file takes precedence over
+# any [tool.ty] table in pyproject.toml, so keep all ty settings here.
+#
+# Run it with `uv run ty check` (not `uvx ty`): ty must see the project's .venv
+# to resolve imports, and uvx points it at its own tool environment instead.
+
+[environment]
+# `.` holds the first-party packages (u19_pipeline, scripts) and the top-level
+# modules. `tests` matches pytest's `pythonpath`, so `import dbskip` resolves.
+# Set explicitly: ty's default root did not resolve `scripts.*` here.
+root = [".", "tests"]
+
+[src]
+# Notebooks are exploratory and not checked (same as ruff.toml).
+exclude = ["notebooks"]
+
+[analysis]
+# Modules of the `pipeline` extra and cluster-only packages. The base dev
+# environment (and CI's lint job) does not install them; where they are
+# installed, ty resolves and checks them as usual. Anything not listed here
+# that fails to import is a real error.
+allowed-unresolved-imports = [
+    # pipeline extra
+    "bitstring.**",
+    "cellpose.**",
+    "ecephys_spike_sorting.**",
+    "element_array_ephys.**",
+    "element_calcium_imaging.**",
+    "element_interface.**",
+    "fair_research_login.**",
+    "globus_sdk.**",
+    "paramiko.**",
+    "psutil.**",
+    "scanreader.**",
+    "scp.**",
+    "suite2p.**",
+    "tifffile.**",
+    # installed on the cluster only (spock / DeepLabCut environments)
+    "deeplabcut.**",
+    "h5py.**",
+    "sklearn.**",
+]
+
+[terminal]
+# Fail on errors only. The baseline below turns pre-existing errors into
+# warnings, and ty otherwise exits 1 on those too.
+error-on-warning = false
+
+[rules]
+# Suppression comments must stay precise. See "Type checking" in AGENTS.md.
+invalid-ignore-comment = "error"
+unknown-rule-in-ignore-comment = "error"
+unused-ignore-comment = "error"
+unused-type-ignore-comment = "error"
+
+# --- Baseline of pre-existing errors (Dec 2026, 233 in 38 files), to burn down
+# over time. Each override turns the listed rules into warnings for one file,
+# so they still show up (in the editor and in `ty check`) without failing the
+# check, and every other file and rule stays an error. Remove a rule (or the
+# whole block) once the file is clean. Never add entries to get new code past
+# the check: fix the code, or see "Type checking" in AGENTS.md.
+
+[[overrides]]
+include = ["initial_conf.py"]
+rules = { import-not-found = "warn", missing-union-attribute = "warn" }
+
+[[overrides]]
+include = ["scripts/backfill_reward_scale.py"]
+rules = { invalid-argument-type = "warn", missing-argument = "warn" }
+
+[[overrides]]
+include = ["scripts/convert_legacy_responsibilities.py"]
+rules = { invalid-argument-type = "warn", not-subscriptable = "warn" }
+
+[[overrides]]
+include = ["scripts/populate_imaging.py"]
+rules = { import-not-found = "warn" }
+
+[[overrides]]
+include = ["tests/automatic_job/test_cluster_job_errors.py"]
+rules = { missing-attribute = "warn" }
+
+[[overrides]]
+include = ["tests/automatic_job/test_slurm_uv_env.py"]
+rules = { missing-attribute = "warn" }
+
+[[overrides]]
+include = ["tests/test_spikeinterface_paramsets.py"]
+rules = { invalid-argument-type = "warn", missing-union-attribute = "warn" }
+
+[[overrides]]
+include = ["tests/utils/test_responsibilities.py"]
+rules = { invalid-argument-type = "warn" }
+
+[[overrides]]
+include = ["tests/utils/test_responsibilities_conversion.py"]
+rules = { unsupported-operator = "warn" }
+
+[[overrides]]
+include = ["u19_pipeline/alert_system/noDB_backup_creation/noDB_backup_creation_script.py"]
+rules = { invalid-argument-type = "warn", missing-argument = "warn", not-callable = "warn" }
+
+[[overrides]]
+include = ["u19_pipeline/alert_system/tech_alert/tech_alert.py"]
+rules = { invalid-argument-type = "warn", missing-union-attribute = "warn" }
+
+[[overrides]]
+include = ["u19_pipeline/alert_system/water_weigh_alert/create_weighing_gui_ss.py"]
+rules = { invalid-argument-type = "warn", missing-union-attribute = "warn" }
+
+[[overrides]]
+include = ["u19_pipeline/alert_system/water_weigh_alert/explicit_duties.py"]
+rules = { invalid-argument-type = "warn" }
+
+[[overrides]]
+include = ["u19_pipeline/alert_system/water_weigh_alert/water_weigh_alert.py"]
+rules = { invalid-argument-type = "warn", missing-union-attribute = "warn" }
+
+[[overrides]]
+include = ["u19_pipeline/automatic_job/clusters_paths_and_transfers.py"]
+rules = { invalid-argument-type = "warn" }
+
+[[overrides]]
+include = ["u19_pipeline/automatic_job/ephys_element_ingest.py"]
+rules = { missing-union-attribute = "warn", not-callable = "warn" }
+
+[[overrides]]
+include = ["u19_pipeline/automatic_job/ephys_element_populate.py"]
+rules = { missing-argument = "warn" }
+
+[[overrides]]
+include = ["u19_pipeline/automatic_job/imaging_element.py"]
+rules = { import-not-found = "warn", missing-attribute = "warn", missing-module-member = "warn" }
+
+[[overrides]]
+include = ["u19_pipeline/automatic_job/imaging_element_populate.py"]
+rules = { missing-argument = "warn" }
+
+[[overrides]]
+include = ["u19_pipeline/automatic_job/params_config.py"]
+rules = { not-callable = "warn" }
+
+[[overrides]]
+include = ["u19_pipeline/automatic_job/pupillometry_handler.py"]
+rules = { invalid-argument-type = "warn", invalid-assignment = "warn", missing-argument = "warn", not-subscriptable = "warn" }
+
+[[overrides]]
+include = ["u19_pipeline/automatic_job/recording_handler.py"]
+rules = { invalid-argument-type = "warn", invalid-assignment = "warn", missing-argument = "warn" }
+
+[[overrides]]
+include = ["u19_pipeline/automatic_job/recording_process_handler.py"]
+rules = { invalid-argument-type = "warn", invalid-assignment = "warn", missing-argument = "warn" }
+
+[[overrides]]
+include = ["u19_pipeline/copy_table.py"]
+rules = { missing-argument = "warn" }
+
+[[overrides]]
+include = ["u19_pipeline/ephys_pipeline.py"]
+rules = { incompatible-method-override = "warn", invalid-argument-type = "warn", missing-argument = "warn", missing-union-attribute = "warn" }
+
+[[overrides]]
+include = ["u19_pipeline/ephys_sync.py"]
+rules = { incompatible-method-override = "warn", invalid-argument-type = "warn", missing-argument = "warn", missing-attribute = "warn" }
+
+[[overrides]]
+include = ["u19_pipeline/imaging_pipeline.py"]
+rules = { incompatible-method-override = "warn", invalid-argument-type = "warn", missing-argument = "warn" }
+
+[[overrides]]
+include = ["u19_pipeline/meso.py"]
+rules = { invalid-argument-type = "warn", missing-argument = "warn" }
+
+[[overrides]]
+include = ["u19_pipeline/pupillometry.py"]
+rules = { incompatible-method-override = "warn" }
+
+[[overrides]]
+include = ["u19_pipeline/utility.py"]
+rules = { no-matching-overload = "warn" }
+
+[[overrides]]
+include = ["u19_pipeline/utils/dlc_process.py"]
+rules = { invalid-argument-type = "warn", no-matching-overload = "warn", unsupported-operator = "warn" }
+
+[[overrides]]
+include = ["u19_pipeline/utils/ephys_utils.py"]
+rules = { missing-attribute = "warn" }
+
+[[overrides]]
+include = ["u19_pipeline/utils/insert_miscelaneous_db.py"]
+rules = { invalid-argument-type = "warn", missing-argument = "warn" }
+
+[[overrides]]
+include = ["u19_pipeline/utils/matlab_utils.py"]
+rules = { invalid-argument-type = "warn", missing-module-member = "warn" }
+
+[[overrides]]
+include = ["u19_pipeline/utils/reward_scale_backfill.py"]
+rules = { invalid-argument-type = "warn" }
+
+[[overrides]]
+include = ["u19_pipeline/utils/scp_transfers.py"]
+rules = { invalid-argument-type = "warn", no-matching-overload = "warn" }
+
+[[overrides]]
+include = ["u19_pipeline/utils/tiff_matlab_imaging_utils.py"]
+rules = { invalid-assignment = "warn", missing-union-attribute = "warn" }
+
+[[overrides]]
+include = ["u19_pipeline/utils/tiff_utils.py"]
+rules = { missing-union-attribute = "warn" }

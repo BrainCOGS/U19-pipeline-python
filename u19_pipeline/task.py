@@ -28,10 +28,8 @@ class TaskLevelParameterSet(dj.Lookup):
 @schema
 class Subtask(dj.Lookup):
     definition = """
-    %{
     #
     subtask                     : varchar(32)                   #
     ---
     subtask_description         : varchar(512)                  #
-    %}
     """

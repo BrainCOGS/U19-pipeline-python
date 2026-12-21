@@ -1,0 +1,10 @@
+// ty is the Python language server for this repository (see "Type checking"
+// in AGENTS.md). Zed ships ty but defaults to basedpyright: enable ty, turn
+// basedpyright off, and keep the other default servers (ruff).
+{
+  "languages": {
+    "Python": {
+      "language_servers": ["ty", "!basedpyright", "..."]
+    }
+  }
+}

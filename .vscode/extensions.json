@@ -1,0 +1,10 @@
+{
+  // ty is the Python type checker and language server for this repository
+  // (see "Type checking" in AGENTS.md); ruff lints and formats.
+  "recommendations": ["astral-sh.ty", "charliermarsh.ruff", "ms-python.python"],
+  "unwantedRecommendations": [
+    "ms-python.vscode-pylance",
+    "ms-pyright.pyright",
+    "ms-python.mypy-type-checker"
+  ]
+}

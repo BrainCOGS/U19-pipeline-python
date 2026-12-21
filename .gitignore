@@ -3,8 +3,11 @@ princeton_env/*
 # Notebooks for the sake of development
 notebooks_dev/*
 
-# vscode
-*.vscode*
+# vscode: personal settings stay local; the shared editor setup (ty as the
+# language server) is committed
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
 *.code-workspace*
 
 # local config file
