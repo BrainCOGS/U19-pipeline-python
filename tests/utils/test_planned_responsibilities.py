@@ -86,6 +86,20 @@ class TestPlanCurrentRows:
         # e.g. pre-filled by scripts/convert_legacy_responsibilities.py
         assert pr.plan_current_rows([], [current("converted")], TODAY) == []
 
+    def test_a_plan_written_early_is_undone_until_its_date(self):
+        # The website mirrors a change for tomorrow into the current row at once
+        rows = [
+            historic("a", datetime.date(2026, 10, 1), WEEKLY_WATER),
+            historic("a", datetime.date(2026, 10, 21), WEEKLY_NOTHING),
+        ]
+        saved_early = [current("a", WEEKLY_NOTHING)]
+        (today_row,) = pr.plan_current_rows(rows, saved_early, TODAY)
+        assert today_row["responsibilities"] == WEEKLY_WATER
+
+        tomorrow = datetime.date(2026, 10, 21)
+        (planned_row,) = pr.plan_current_rows(rows, [today_row], tomorrow)
+        assert planned_row["responsibilities"] == WEEKLY_NOTHING
+
     def test_a_future_plan_does_not_touch_the_current_row(self):
         rows = pr.plan_current_rows(
             [historic("a", datetime.date(2026, 10, 21), WEEKLY_NOTHING)],
@@ -138,6 +152,13 @@ class _Action:
     def __init__(self, historic_rows, current_rows):
         self.ResponsibilitiesAltHistoric = _Table(historic_rows)
         self.ResponsibilitiesAlt = _Table(current_rows)
+
+
+class TestLabToday:
+    def test_late_evening_in_the_lab_is_still_today_on_a_utc_host(self):
+        # The 10 PM alert runs at 3 AM UTC the next day
+        now = datetime.datetime(2026, 10, 21, 2, 0, tzinfo=datetime.UTC)
+        assert pr.lab_today(now) == TODAY
 
 
 class TestApplyPlannedResponsibilities:

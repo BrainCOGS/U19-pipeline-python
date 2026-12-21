@@ -1,9 +1,10 @@
 """Apply planned explicit responsibilities once their effective date arrives.
 
 The website writes a subject's responsibilities to action.ResponsibilitiesAltHistoric
-with an effective_date. Today's are also written to action.ResponsibilitiesAlt, the
-current row the water/weigh alert and the ViRMEn weighing GUI read; a later date is
-only planned. This copies, for each subject, the latest Historic row in effect
+with an effective_date. action.ResponsibilitiesAlt has no date and is the row the
+water/weigh alert and the ViRMEn weighing GUI read. The website may put a planned
+change there as soon as it is saved (tech_calendar_streamlit#246), so until its date
+arrives this also restores the duties in effect today. It copies, for each subject, the latest Historic row in effect
 (effective_date on or before today) into ResponsibilitiesAlt when they differ.
 
 Running it again changes nothing, so it runs both as a nightly cronjob_alert.py job
@@ -16,8 +17,12 @@ import datetime
 import traceback
 from collections.abc import Iterable, Mapping
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import datajoint as dj
+
+# The website dates rows in lab time, whatever time zone this host runs in
+LAB_TIME_ZONE = ZoneInfo("America/New_York")
 
 # Columns of a ResponsibilitiesAlt row; Historic adds effective_date
 CURRENT_COLUMNS = (
@@ -26,6 +31,12 @@ CURRENT_COLUMNS = (
     "water_per_day",
     "responsibilities",
 )
+
+
+def lab_today(now: datetime.datetime | None = None) -> datetime.date:
+    """Today's date in lab time. ``now`` must be time zone aware."""
+    now = now or datetime.datetime.now(LAB_TIME_ZONE)
+    return now.astimezone(LAB_TIME_ZONE).date()
 
 
 def _as_date(value: datetime.date | str) -> datetime.date:
@@ -95,8 +106,7 @@ def apply_planned_responsibilities(
 
     Returns the subjects whose current row changed.
     """
-    # Lab-local, like CURDATE() in the alert's SQL and responsibilities.today_name
-    today = today or datetime.date.today()
+    today = today or lab_today()
     action = action or _action_module()
     historic = (
         action.ResponsibilitiesAltHistoric & f'effective_date <= "{today.isoformat()}"'
