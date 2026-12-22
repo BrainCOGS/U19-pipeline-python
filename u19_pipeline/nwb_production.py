@@ -10,6 +10,7 @@ Per Constitution Principles:
 - Principle II: Type hints on all public functions
 """
 
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
@@ -331,6 +332,7 @@ def update_job_status(
     error_message: str | None = None,
     error_exception: str | None = None,
     old_status: int | None = None,
+    also: Callable[[], None] | None = None,
 ) -> None:
     """
     Update job status and log the transition in one transaction.
@@ -341,6 +343,7 @@ def update_job_status(
         error_message: Optional error message (if status == FAILED)
         error_exception: Optional exception traceback (if status == FAILED)
         old_status: Status the caller already read; fetched when omitted
+        also: Writes that belong to this change, made in the same transaction
 
     Raises:
         KeyError: If job_key does not exist
@@ -353,6 +356,8 @@ def update_job_status(
     with NwbExportJob.connection.transaction:
         if old_status is None:
             old_status = (NwbExportJob & job_key).fetch1("status_id")
+        if also is not None:
+            also()
         NwbExportJob().update1(update_dict)
         NwbExportLogStatus().insert1(
             {

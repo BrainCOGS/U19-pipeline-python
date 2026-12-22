@@ -11,6 +11,7 @@ import os
 import re
 import time
 import traceback
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
@@ -150,6 +151,10 @@ def _requested_uploads(job: dict) -> list[dict]:
     ]
 
 
+def _uploaded(job: dict) -> bool:
+    return any(row["upload_status"] == 1 for row in _dandi_uploads(job))
+
+
 def _back_to_review(reason: str) -> tuple[int, dict]:
     """The status and log entry of a job whose owner still has to ask for an upload."""
     return int(NwbExportStatusEnum.VALIDATION), {
@@ -271,22 +276,27 @@ class NwbExportHandler:
                 elif current_status == int(
                     NwbExportStatusEnum.UPLOAD
                 ) and not _requested_uploads(job):
-                    next_status, error_info = _back_to_review(
-                        "This upload has no DANDI server recorded, so it was not sent."
-                    )
+                    if _uploaded(job):
+                        # An earlier worker stopped before it stored the status.
+                        next_status = int(NwbExportStatusEnum.UPLOADED)
+                        error_info = {}
+                    else:
+                        next_status, error_info = _back_to_review(
+                            "This upload has no DANDI server recorded, "
+                            "so it was not sent."
+                        )
 
-                elif current_status == int(NwbExportStatusEnum.UPLOADED) and not any(
-                    row["upload_status"] == 1 for row in _dandi_uploads(job)
-                ):
+                elif current_status == int(
+                    NwbExportStatusEnum.UPLOADED
+                ) and not _uploaded(job):
                     next_status, error_info = _back_to_review(
                         "No finished upload is recorded for this job."
                     )
 
                 elif current_status == int(NwbExportStatusEnum.UPLOAD):
                     success, error_info = NwbExportHandler.process_upload(job)
-                    next_status = (
-                        int(NwbExportStatusEnum.UPLOADED) if success else failed
-                    )
+                    # A finished upload already stored its status.
+                    next_status = current_status if success else failed
 
                 elif current_status == int(NwbExportStatusEnum.UPLOADED):
                     # Upload finished previously; finalize.
@@ -692,6 +702,7 @@ class NwbExportHandler:
         only after recording the chosen dandiset in NwbExportJobDandi. The
         upload goes to the server recorded there, with the owner's API key for that
         server, into the dandiset's draft; publishing stays on the DANDI website.
+        A finished upload and the job's new status are stored together.
 
         Args:
             job: Job record dictionary
@@ -738,13 +749,18 @@ class NwbExportHandler:
 
             # The neuroconv upload returns organised file paths, not a DANDI
             # asset id, so dandi_asset_id stays NULL.
-            nwb_production.NwbExportJobDandi().update1(
-                {
-                    **upload_pk,
-                    "upload_status": 1,
-                    "upload_timestamp": datetime.now(),
-                    "upload_error_message": None,
-                }
+            finished = {
+                **upload_pk,
+                "upload_status": 1,
+                "upload_timestamp": datetime.now(),
+                "upload_error_message": None,
+            }
+            NwbExportHandler.update_status_pipeline(
+                {"nwb_job_id": job["nwb_job_id"]},
+                int(NwbExportStatusEnum.UPLOAD),
+                int(NwbExportStatusEnum.UPLOADED),
+                error_info,
+                also=lambda: nwb_production.NwbExportJobDandi().update1(finished),
             )
             print(f"DANDI upload complete for job {job['nwb_job_id']}")
             return True, error_info
@@ -761,7 +777,11 @@ class NwbExportHandler:
 
     @staticmethod
     def update_status_pipeline(
-        job_key: dict, old_status: int, new_status: int, error_info: dict
+        job_key: dict,
+        old_status: int,
+        new_status: int,
+        error_info: dict,
+        also: Callable[[], None] | None = None,
     ):
         """
         Update job status and log transition.
@@ -771,6 +791,7 @@ class NwbExportHandler:
             old_status: Previous status ID
             new_status: New status ID
             error_info: Dictionary with error_message and error_exception
+            also: Writes to make in the same transaction
         """
         print(
             f"Updating job {job_key['nwb_job_id']}: status {old_status} -> {new_status}"
@@ -781,4 +802,5 @@ class NwbExportHandler:
             error_message=error_info.get("error_message"),
             error_exception=error_info.get("error_exception"),
             old_status=old_status,
+            also=also,
         )

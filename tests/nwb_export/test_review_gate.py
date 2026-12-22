@@ -115,6 +115,7 @@ def _upload(worker, monkeypatch, rows):
         for number, (server, done) in enumerate(rows, start=1)
     ]
     tables.get_dandi_api_key.side_effect = lambda _user, server: f"{server.name}-key"
+    tables.update_job_status.side_effect = lambda *_args, also, **_kwargs: also()
     job = {"nwb_job_id": 1, "user_id": "tester", "output_filepath": __file__}
     return worker.NwbExportHandler.process_upload(job), client
 

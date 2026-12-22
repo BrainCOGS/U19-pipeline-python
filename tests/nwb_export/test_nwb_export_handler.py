@@ -332,6 +332,44 @@ class TestNwbExportHandler:
             [entry] = nwb.get_job_history(job)
             assert "Review the file" in entry["error_message"]
 
+    @pytest.mark.parametrize("server", ["sandbox", "unknown"])
+    def test_a_recorded_upload_is_finished_after_a_crash(
+        self, nwb, handler, monkeypatch, server
+    ):
+        """Issue #292: the worker died after recording the upload, before the status."""
+        upload = MagicMock()
+        monkeypatch.setattr(handler, "process_upload", upload)
+        job = add_job(nwb, status_id=4)
+        row = {"dandi_instance": server, "upload_status": 1, "dandiset_id": "000111"}
+        nwb.NwbExportJobDandi.insert1({**job, **row})
+        handler.pipeline_handler_main()
+        handler.pipeline_handler_main()
+        assert nwb.get_job_status(job)[0] == NwbExportStatusEnum.COMPLETED
+        upload.assert_not_called()
+
+    def test_an_upload_and_its_status_are_recorded_together(
+        self, nwb, handler, monkeypatch
+    ):
+        """Issue #292: dying between the two writes must keep neither."""
+        from u19_pipeline.nwb_export.dandi import upload_client
+
+        monkeypatch.setattr(upload_client, "DandiUploadClient", MagicMock())
+        monkeypatch.setattr(nwb, "get_dandi_api_key", lambda _user, _server: "key")
+        job = add_job(nwb, status_id=4, output_filepath=__file__)
+        row = {"dandi_instance": "sandbox", "dandiset_id": "000111"}
+        nwb.NwbExportJobDandi.insert1({**job, **row, "upload_status": 0})
+        with (
+            patch.object(nwb.NwbExportLogStatus, "insert1", side_effect=SystemExit),
+            pytest.raises(SystemExit),
+        ):
+            handler.pipeline_handler_main()
+        uploads = nwb.NwbExportJobDandi & job
+        assert uploads.fetch1("upload_status") == 0
+        assert nwb.get_job_status(job)[0] == NwbExportStatusEnum.UPLOAD
+        handler.pipeline_handler_main()
+        assert uploads.fetch1("upload_status") == 1
+        assert nwb.get_job_status(job)[0] == NwbExportStatusEnum.UPLOADED
+
     def test_an_old_job_gets_a_source_request(self, nwb, handler, monkeypatch):
         """The request is saved, so a rerun and the jobs page see the same inputs."""
         from u19_pipeline.automatic_job import nwb_export_handler as module
