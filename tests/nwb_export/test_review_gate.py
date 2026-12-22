@@ -240,3 +240,16 @@ def test_an_old_output_must_be_inside_the_data_folders(worker, monkeypatch, tmp_
     for path in ("../secret.nwb", "linked.nwb", "notes.txt"):
         with pytest.raises(ValueError, match="inside the Data folders"):
             _old_output(worker, monkeypatch, root, root / path)
+
+
+def test_a_long_message_keeps_its_file_and_its_remedy(worker):
+    path = (
+        "/mnt/cup/braininit/Data/Raw/electrophysiology/" + "folder/" * 12 + "x.nidq.bin"
+    )
+    text = worker.short_message(
+        ValueError(f"{path}: {'detail ' * 80}name the channels")
+    )
+    assert len(text) <= 512
+    assert text.startswith("Raw/electrophysiology/folder/")
+    assert text.endswith("name the channels")
+    assert worker.short_message(ValueError("short")) == "short"
