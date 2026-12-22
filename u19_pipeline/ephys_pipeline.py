@@ -1,19 +1,20 @@
 import datetime
 import glob
 import json
+import logging
 import pathlib
 import re
 import subprocess
 
 import datajoint as dj
 import numpy as np
+from u19_alignment.ephys.pulses import PermanentBehaviorSyncError
 from element_array_ephys import ephys_precluster as ephys_element
 from element_array_ephys import probe as probe_element
 from element_array_ephys.readers import spikeglx
 from element_interface.utils import find_full_path
 
 import u19_pipeline.utils.DemoReadSGLXData.readSGLX as readSGLX
-import u19_pipeline.utils.ephys_fix_sync_code as efsc
 import u19_pipeline.utils.ephys_utils as ephys_utils
 from u19_pipeline import recording
 
@@ -98,8 +99,10 @@ def get_full_session_directory(recording_key):
     )
 
     print("ephys dir:", session_dir)
-    nidq_session = list(session_dir.glob("*nidq.bin*"))
-    obx_session = list(session_dir.glob("*obx.bin*"))
+    # Enumerate explicitly so a directory access error still reaches the caller.
+    streams = list(session_dir.iterdir())
+    nidq_session = [path for path in streams if path.match("*nidq.bin*")]
+    obx_session = [path for path in streams if path.match("*obx.bin*")]
 
     if len(nidq_session) == 0 and len(obx_session) == 0:
         print("No ephys session found")
@@ -276,7 +279,7 @@ def get_full_vectors_from_key(rec_key, single_vec_mode=False):
     # Read behavior sync record
     try:
         sync_data = (BehaviorSync & rec_key).fetch1("sync_data")
-    except:
+    except dj.DataJointError:
         print("No sync data was sound for this session")
         return
 
@@ -344,7 +347,7 @@ class BehaviorSync(dj.Imported):
     iteration_index_nidq  : longblob     # Virmen index time series. Length of this longblob should be the number of samples in the nidaq file.
     trial_index_nidq=null : longblob     # Trial index time series. length of this longblob should be the number of samples in the nidaq file.
     sync_data=null        : longblob     # Dictionary with summarized sync data, iteration & trial start idxs and virmen aided sync
-    regular_sync_status   : tinyint      # =1 if all pulses found and sync was done without fix; = 0 otherwise
+    regular_sync_status   : tinyint      # =1 for pulse sync without repair, including a confirmed final-trial cutoff; =0 otherwise
     fixed_sync_status     : tinyint      # =1 if "fix" method was succesfull to patch missing pulses; =0 othewise
     virmen_sync_status    : tinyint      # =1 if "virmen" borrowed sync method was successfull; =0 otherwise
     """
@@ -365,14 +368,20 @@ class BehaviorSync(dj.Imported):
         # Pull the Nidaq file/record
         print(key)
         try:
-            ephys_session_fullpath = get_full_session_directory(key)
-
             # Get behavior key
             behavior_key = (recording.Recording.BehaviorSession & key).fetch1()
             behavior_key.pop("recording_id")
 
             if "testuser" in behavior_key["subject_fullname"]:
                 return
+
+            if behavior_key["session_date"] <= datetime.date(2021, 6, 1):
+                raise PermanentBehaviorSyncError(
+                    "Sessions on or before 2021-06-01 are no longer supported"
+                )
+            ephys_session_fullpath = get_full_session_directory(key)
+            if not ephys_session_fullpath:
+                raise PermanentBehaviorSyncError("No NIDQ or OneBox sync file found")
 
             # If a specific block is requested, add that to our behavior_key. It should be an int referring to virmen block number.
             # This is useful for sessions in which the nidaq stream was interrupted due to restarting virmen
@@ -399,114 +408,38 @@ class BehaviorSync(dj.Imported):
 
             print("after reading behavior data")
 
-            # 1: load meta data, and the content of the NIDAQ file. Its content is digital.
             nidq_meta, nidq_sampling_rate = ephys_utils.read_nidq_meta_samp_rate(
                 ephys_session_fullpath
             )
-
             trial_pulse_signal, iteration_pulse_signal = (
                 ephys_utils.load_trial_iteration_signals(
-                    ephys_session_fullpath, nidq_meta
+                    ephys_session_fullpath,
+                    nidq_meta,
+                    source=kwargs.get("source"),
+                    channels=kwargs.get("channels"),
+                    threshold_volts=kwargs.get("threshold_volts"),
                 )
             )
-
-            print("after reading spikeglx data")
-
-            # Synchronize between pulses and get iteration # vector for each sample
-            recent_recording = behavior_key["session_date"] > datetime.date(
-                2021, 6, 1
-            )  # Everything past June 1 2021
-            if recent_recording:
-                # New synchronization method: digital_array[1,2] contain pulses for trial and frame number.
-                mode = None
-                iteration_dict = (
-                    ephys_utils.get_iteration_sample_vector_from_digital_lines_pulses(
-                        trial_pulse_signal,
-                        iteration_pulse_signal,
-                        nidq_sampling_rate,
-                        behavior_time.shape[0],
-                        behavior_time,
-                        mode,
-                    )
-                )
-            else:
-                # Old synchronization: digital_array[0:7] contain a digital word that counts the virmen frames.
-                raise ValueError("Old sessions < 2022 not suported anymore")
-                # iteration_dict = ephys_utils.get_iteration_sample_vector_from_digital_lines_word(digital_array, behavior_time, iterstart)
-
-            # Check # of trials (from database record of behavior in `behavior_time`) and iterations (extracted from NIDAQ in `iter_start_idx`) match
-            trial_count_diff, trials_diff_iteration_big, trials_diff_iteration_small = (
-                ephys_utils.assert_iteration_samples_count(
-                    iteration_dict["iter_start_idx"], behavior_time
-                )
-            )
-
-            print("metrics to evaluate...")
-            print(
-                trial_count_diff,
-                trials_diff_iteration_big,
-                trials_diff_iteration_small,
-                behavior_time.shape[0],
-            )
-
-            status = ephys_utils.evaluate_sync_process(
-                trial_count_diff,
-                trials_diff_iteration_big,
-                trials_diff_iteration_small,
-                behavior_time.shape[0],
-            )
-
-            if status == 1:
-                iteration_dict["trial_start_idx"] = (
-                    ephys_utils.get_index_trial_vector_from_iteration(
-                        iteration_dict["iter_start_idx"]
-                    )
-                )
-
-            # Failed sync by a lot, error
-            status_regular = 1
-            status_fix = 0
-            if status < 1:
-                status_regular = 0
-                print("Regular ephys sync failed")
-                status_fix, iteration_dict = efsc.main_ephys_fix_sync_code(
-                    iteration_dict["iter_start_idx"],
-                    iteration_dict["iter_times_idx"],
-                    behavior_time,
-                    nidq_sampling_rate,
-                )
-
-            dictionary_sync_data = dict()
-
-            print("after all main ehpys fix sync code", status_regular, status_fix)
-
-            if status_regular > 0 or status_fix > 0:
-                dictionary_sync_data["trial_idx_vector"] = iteration_dict[
-                    "trial_start_idx"
-                ]
-                dictionary_sync_data["iteration_idx_vector"] = iteration_dict[
-                    "iter_start_idx"
-                ]
-            else:
-                dictionary_sync_data["trial_idx_vector"] = []
-                dictionary_sync_data["iteration_idx_vector"] = []
-
-            (
-                iteration_dict["trial_start_idx_virmen"],
-                iteration_dict["iter_start_idx_virmen"],
-            ) = ephys_utils.get_iteration_intertrial_from_virmen_time(
+            result = ephys_utils.pipeline_sync(
                 trial_pulse_signal,
+                iteration_pulse_signal,
                 nidq_sampling_rate,
-                behavior_time.shape[0],
                 behavior_time,
+                mode=kwargs.get("mode"),
             )
+            if not (result.regular_sync_status > 0 or result.fixed_sync_status > 0):
+                logging.getLogger(__name__).warning("Pulse sync failed for %s", key)
 
-            dictionary_sync_data["trial_idx_vector_from_virmen"] = iteration_dict[
-                "trial_start_idx_virmen"
-            ]
-            dictionary_sync_data["iteration_idx_vector_from_virmen"] = iteration_dict[
-                "iter_start_idx_virmen"
-            ]
+            dictionary_sync_data = dict(
+                trial_idx_vector=result.trial_idx_vector
+                if result.trial_idx_vector.size
+                else [],
+                iteration_idx_vector=result.iteration_idx_vector
+                if result.iteration_idx_vector.size
+                else [],
+                trial_idx_vector_from_virmen=result.trial_idx_vector_from_virmen,
+                iteration_idx_vector_from_virmen=result.iteration_idx_vector_from_virmen,
+            )
 
             final_key = dict(
                 key,
@@ -514,24 +447,22 @@ class BehaviorSync(dj.Imported):
                 iteration_index_nidq=[np.nan],
                 trial_index_nidq=[np.nan],
                 sync_data=dictionary_sync_data,
-                regular_sync_status=status_regular,
-                fixed_sync_status=status_fix,
+                regular_sync_status=result.regular_sync_status,
+                fixed_sync_status=result.fixed_sync_status,
                 virmen_sync_status=1,
             )
 
-            print("ephys_session_fullpath", ephys_session_fullpath)
-            print("sync code executed sucessfully !!!!!!!!!!!!!!!!!!!!!!!!!!!")
-
-            print(kwargs)
-
-            if "populate" not in kwargs or kwargs["populate"] == True:
+            if kwargs.get("populate", True):
                 BehaviorSync.insert1(final_key, allow_direct_insert=True)
                 self.insert_imec_sampling_rate(key, ephys_session_fullpath.parent)
             else:
                 return final_key
 
-        except Exception as e:
-            print(e)
+        except PermanentBehaviorSyncError:
+            raise
+        except Exception:
+            logging.getLogger(__name__).exception("BehaviorSync failed for %s", key)
+            raise
 
     def insert_imec_sampling_rate(self, key, session_dir):
         # get the imec sampling rate for a particular probe

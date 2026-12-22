@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools >= 61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "u19-alignment"
+version = "0.1.0"
+description = "Behavior-to-recording alignment for the BrainCOGS U19 pipeline, without DataJoint"
+readme = "README.md"
+authors = [
+    { name = "Christian Tabedzki", email = "ct5868@princeton.edu" },
+]
+requires-python = ">=3.12"
+# numpy only, so the NWB converter and other tools can import it without
+# datajoint or the rest of u19-pipeline.
+dependencies = [
+    "numpy>=1.23",
+]
+
+[project.optional-dependencies]
+# Reading ScanImage TIFF headers (u19_alignment.imaging.headers.parse_scanimage_sync).
+tiff = [
+    "tifffile",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+# Run from this directory so these settings, not the repo root's, apply.
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+xfail_strict = true

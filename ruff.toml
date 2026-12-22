@@ -11,7 +11,12 @@ target-version = "py312"
 line-length = 88
 
 # Notebooks are exploratory and not linted.
-extend-exclude = ["notebooks"]
+# The two specs/ files are planning templates, not code that runs.
+extend-exclude = [
+    "notebooks",
+    "specs/001-nwb-export-handler/nwb_export_handler_template.py",
+    "specs/001-nwb-export-handler/test_nwb_export_handler.py",
+]
 
 [lint]
 # extend-select keeps ruff's defaults (E4, E7, E9, F) and adds the BrainCOGS

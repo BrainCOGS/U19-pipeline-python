@@ -1,5 +1,5 @@
 # Notebook/analysis image for the U19 pipeline.
-# Installs the locked dependency set from uv.lock (datajoint <2.0, setuptools <82)
+# Installs the locked dependency set from uv.lock (including DataJoint 0.14.10)
 # plus the `analysis` extra so JupyterLab is available on port 8888.
 # Python version matches .python-version; UV_PYTHON_DOWNLOADS=never makes the build
 # fail loudly instead of downloading a second interpreter if they drift apart.
@@ -17,8 +17,9 @@ WORKDIR /src/U19-pipeline
 
 # Install third-party deps first so this layer is cached across source edits.
 COPY pyproject.toml uv.lock ./
+COPY packages/u19-alignment/pyproject.toml packages/u19-alignment/pyproject.toml
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --locked --no-dev --extra analysis --no-install-project
+    uv sync --locked --no-dev --extra analysis --no-install-workspace
 
 # Then install the project itself (editable, as recorded in uv.lock).
 COPY . .

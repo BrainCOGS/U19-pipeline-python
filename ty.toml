@@ -12,7 +12,12 @@ root = [".", "tests"]
 
 [src]
 # Notebooks are exploratory and not checked (same as ruff.toml).
-exclude = ["notebooks"]
+# The two specs/ files are planning templates, not code that runs.
+exclude = [
+    "notebooks",
+    "specs/001-nwb-export-handler/nwb_export_handler_template.py",
+    "specs/001-nwb-export-handler/test_nwb_export_handler.py",
+]
 
 [analysis]
 # Modules of the `pipeline` extra and cluster-only packages. The base dev
