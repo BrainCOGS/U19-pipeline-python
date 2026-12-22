@@ -97,7 +97,7 @@ class TestValidateMetadataCompletenessFail:
         assert "session_start_time" in result.missing_fields
 
     def test_none_value_for_required_field_fails(self):
-        meta = dict.fromkeys(self.required, "v")
+        meta: dict[str, str | None] = dict.fromkeys(self.required, "v")
         meta["institution"] = None
         result = self.validate(meta)
         assert result.passed is False

@@ -28,7 +28,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-
 # ---------------------------------------------------------------------------
 # Output contract type
 # ---------------------------------------------------------------------------
@@ -86,7 +85,7 @@ def check_ephys_readiness(
         :class:`EphysReadinessResult` with all output contract fields populated.
     """
     from u19_pipeline import acquisition, recording
-    from u19_pipeline import subject as subj_module  # type: ignore
+    from u19_pipeline import subject as subj_module
 
     messages: list[str] = []
 

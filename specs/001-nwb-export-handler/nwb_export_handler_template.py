@@ -11,20 +11,19 @@ Per Constitution:
 - Principle V: TDD (✓ tests written first)
 """
 
+import json
+import logging
 import time
 import traceback
-import json
 from datetime import datetime
 from pathlib import Path
 from typing import Any
-import logging
 
 import datajoint as dj
 import h5py
 from nwbinspector.inspector import inspect_nwbfile
-
-from u19_pipeline import nwb_production, acquisition, behavior, recording
-from u19_pipeline.nwb_export_enums import NwbExportStatusEnum, DandiUploadStatusEnum
+from u19_pipeline import acquisition, behavior, nwb_production, recording
+from u19_pipeline.nwb_export_enums import DandiUploadStatusEnum, NwbExportStatusEnum
 from u19_pipeline.nwb_production_utils import (
     estimate_behavior_size_gb,
     estimate_ephys_size_gb,

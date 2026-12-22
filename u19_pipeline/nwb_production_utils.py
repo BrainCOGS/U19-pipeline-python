@@ -195,7 +195,7 @@ def estimate_total_size(nwb_job_key: dict) -> float:
     total_gb = 0.0
 
     job = (nwb_production.NwbExportJob & nwb_job_key).fetch1()
-    session_key = {k: job[k] for k in acquisition.Session.primary_key if k in job}
+    session_key = {k: job[k] for k in acquisition.Session().primary_key if k in job}
     modalities = (nwb_production.NwbExportModality & nwb_job_key).fetch(as_dict=True)
 
     for modality in modalities:

@@ -97,12 +97,12 @@ class TestBlockedTransitions:
 
     @pytest.fixture(autouse=True)
     def _imports(self):
+        from u19_pipeline.nwb_export.errors import NwbStatusTransitionError
         from u19_pipeline.nwb_export.state_machine import (
-            is_valid_transition,
             assert_valid_transition,
+            is_valid_transition,
         )
         from u19_pipeline.nwb_export_enums import NwbExportStatusEnum
-        from u19_pipeline.nwb_export.errors import NwbStatusTransitionError
 
         self.is_valid = is_valid_transition
         self.assert_valid = assert_valid_transition

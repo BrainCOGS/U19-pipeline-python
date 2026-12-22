@@ -19,9 +19,6 @@ import u19_pipeline.utils.slack_utils as slack_utils
 slurms_filepath = "u19_pipeline/automatic_job/SlurmFiles"
 default_slurm_filename = "slurm_real.slurm"
 
-default_preprocessing_tool = "kilosort2"
-default_matlab_ver = "R2020b"
-
 
 def generate_slurm_file(job_id, program_selection_params, params=None, preparams=None):
     """
@@ -170,25 +167,29 @@ def queue_slurm_file(
     repository_dir = get_repository_dir(program_selection_params, modality)
 
     command = [
-        "ssh",
-        cluster_vars["user"] + "@" + cluster_vars["hostname"],
         "sbatch",
         "--export=recording_process_id="
         + job_id
-        + ",raw_data_directory='"
+        + ",raw_data_directory="
         + raw_directory
-        + "',processed_data_directory='"
+        + ",processed_data_directory="
         + proc_directory
-        + "',repository_dir='"
+        + ",repository_dir="
         + repository_dir
-        + "',process_script_path='"
-        + program_selection_params["process_script"]
-        + "'",
+        + ",process_script_path="
+        + program_selection_params["process_script"],
         slurm_location,
     ]
 
-    if program_selection_params["process_cluster"] == "spock" and is_this_spock():
-        command = command[2:]
+    # Run directly on spock there is no shell, and quotes would reach the job (#203).
+    # Through ssh the remote shell parses the command: quote each word for it.
+    if not (program_selection_params["process_cluster"] == "spock" and is_this_spock()):
+        command = [
+            "ssh",
+            *ft.ssh_options,
+            cluster_vars["user"] + "@" + cluster_vars["hostname"],
+            *(shlex.quote(word) for word in command),
+        ]
 
     # The job's uv environment has to be complete before sbatch: nodes have no internet
     if ephys_job_uses_uv(program_selection_params):
@@ -199,8 +200,16 @@ def queue_slurm_file(
     print(command)
     p = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     # p = os.popen(command_new).read()
-    p.wait()
-    stdout, stderr = p.communicate()
+    try:
+        stdout, stderr = p.communicate(timeout=ft.remote_timeout_s)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        p.communicate()
+        return (
+            config.system_process["ERROR"],
+            id_slurm_job,
+            f"sbatch did not answer in {ft.remote_timeout_s} s",
+        )
 
     print(stdout)
     print(stderr)
@@ -227,7 +236,7 @@ def run_sacct(ssh_user, host, sacct_args, local_user=False, timeout=120):
     """
     command = ["sacct"] + sacct_args
     if not local_user:
-        command = ["ssh", ssh_user + "@" + host] + command
+        command = ["ssh", *ft.ssh_options, ssh_user + "@" + host, *command]
 
     try:
         p = subprocess.run(
@@ -320,9 +329,7 @@ def transfer_slurm_file(slurm_file_local_path, slurm_destination, cluster_vars):
 
     user_host = cluster_vars["user"] + "@" + cluster_vars["hostname"]
     slurm_destination = user_host + ":" + slurm_destination
-    status = ft.scp_file_transfer(slurm_file_local_path, slurm_destination)
-
-    return status
+    return ft.scp_file_transfer_or_raise(slurm_file_local_path, slurm_destination)
 
 
 def create_slurm_params_file(slurm_dict):
@@ -459,6 +466,7 @@ def sync_uv_env(cluster_vars, repository_dir):
         # only "cd" would run under bash -lc
         command = [
             "ssh",
+            *ft.ssh_options,
             cluster_vars["user"] + "@" + cluster_vars["hostname"],
             "bash -lc " + shlex.quote(remote),
         ]

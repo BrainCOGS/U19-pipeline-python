@@ -33,7 +33,7 @@ from u19_pipeline.nwb_production_utils import (
 
 
 def _job_output(job: dict) -> Path:
-    return job_output(job, queue_schema=nwb_production.NwbExportJob.database)
+    return job_output(job, queue_schema=nwb_production.schema.database)
 
 
 def _parse_number_list(raw) -> list:
@@ -91,7 +91,7 @@ def _validate_registered_source(job: dict, request: dict) -> dict | None:
     user_id = job["user_id"]
     if not (lab.User & {"user_id": user_id}):
         raise ValueError("The submitter no longer has a lab account.")
-    key = {field: job.get(field) for field in acquisition.Session.primary_key}
+    key = {field: job.get(field) for field in acquisition.Session().primary_key}
     if request["source"] == "manual_paths":
         if (
             any(value is not None for value in key.values())
@@ -283,7 +283,7 @@ class NwbExportHandler:
             # The session that this job exports is the acquisition.Session referenced
             # by the NwbExportJob primary key. Derive its key from the job record.
             session_key = {
-                k: job[k] for k in acquisition.Session.primary_key if k in job
+                k: job[k] for k in acquisition.Session().primary_key if k in job
             }
 
             # Modalities to export are recorded in NwbExportModality (one row per
@@ -392,7 +392,7 @@ class NwbExportHandler:
                     metadata=converter_metadata(query_metadata(key)) if key else {},
                     session_date=key["session_date"] if key else None,
                 )
-                nwb_production.NwbExportJob.update1(
+                nwb_production.NwbExportJob().update1(
                     {"nwb_job_id": job["nwb_job_id"], "actual_file_size_gb": size_gb}
                 )
                 return True, error_info
@@ -423,7 +423,7 @@ class NwbExportHandler:
                 output_path=str(output_path),
             )
 
-            nwb_production.NwbExportJob.update1(
+            nwb_production.NwbExportJob().update1(
                 {"nwb_job_id": job["nwb_job_id"], "actual_file_size_gb": size_gb}
             )
 
@@ -487,7 +487,7 @@ class NwbExportHandler:
             errors_count = 0
             report_messages: list = []
             try:
-                import nwbinspector
+                import nwbinspector  # type: ignore[ty:import-not-found]  # NWB extra.
 
                 inspect_fn = getattr(nwbinspector, "inspect_nwbfile", None)
                 if inspect_fn is None:
@@ -517,7 +517,7 @@ class NwbExportHandler:
                 report_messages.append({"inspector_error": str(exc)})
 
             if source_job and hdf5_ok:
-                from pynwb import validate
+                from pynwb import validate  # type: ignore[ty:import-not-found]  # NWB extra.
 
                 schema_errors = validate(path=output_path)
                 errors_count += len(schema_errors)
@@ -561,8 +561,10 @@ class NwbExportHandler:
             # nwb_job_id (primary key); replace it rather than crashing on a
             # duplicate-key insert.
             job_pk = {"nwb_job_id": job["nwb_job_id"]}
-            nwb_production.NwbExportValidation.insert1(validation_record, replace=True)
-            nwb_production.NwbExportJob.update1(
+            nwb_production.NwbExportValidation().insert1(
+                validation_record, replace=True
+            )
+            nwb_production.NwbExportJob().update1(
                 {**job_pk, "actual_file_size_gb": file_size_gb}
             )
 
@@ -635,7 +637,7 @@ class NwbExportHandler:
 
             # The neuroconv upload returns organised file paths, not a DANDI
             # asset id, so dandi_asset_id stays NULL.
-            nwb_production.NwbExportJobDandi.update1(
+            nwb_production.NwbExportJobDandi().update1(
                 {
                     **job_pk,
                     "upload_status": 1,
@@ -651,7 +653,7 @@ class NwbExportHandler:
             error_info["error_exception"] = traceback.format_exc()[:4095]
             print(f"DANDI upload failed for job {job['nwb_job_id']}: {e}")
             if nwb_production.NwbExportJobDandi & job_pk:
-                nwb_production.NwbExportJobDandi.update1(
+                nwb_production.NwbExportJobDandi().update1(
                     {**job_pk, "upload_error_message": str(e)[:512]}
                 )
             return False, error_info

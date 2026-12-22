@@ -321,10 +321,12 @@ def test_sync_runs_uv_over_ssh(sc, runs):
     assert sc.sync_uv_env(CLUSTER_VARS, REPO_DIR) == (0, "")
 
     (command,) = runs.commands
-    assert command[:2] == ["ssh", "u19prod@spockmk2-loginvm.pni.princeton.edu"]
+    host = command.index("u19prod@spockmk2-loginvm.pni.princeton.edu")
+    assert command[0] == "ssh"
+    assert "BatchMode=yes" in command[:host]
     # ssh hands the remote shell its arguments joined by spaces: the whole script has to
     # arrive as the one argument of bash -lc
-    assert shlex.split(" ".join(command[2:])) == [
+    assert shlex.split(" ".join(command[host + 1 :])) == [
         "bash",
         "-lc",
         "cd " + REPO_DIR + " && uv sync --locked",
@@ -335,7 +337,7 @@ def test_sync_runs_uv_over_ssh(sc, runs):
 def test_sync_quotes_the_checkout_path(sc, runs):
     sc.sync_uv_env(CLUSTER_VARS, "/data/my repos/Sorters")
 
-    (script,) = shlex.split(" ".join(runs.commands[0][2:]))[2:]
+    (script,) = shlex.split(runs.commands[0][-1])[2:]
     assert shlex.split(script) == [
         "cd",
         "/data/my repos/Sorters",
@@ -357,7 +359,7 @@ def test_sync_uses_the_shared_cache(sc, custom, runs):
     custom["spock_uv_cache_dir"] = "/scratch/my cache"
     sc.sync_uv_env(CLUSTER_VARS, REPO_DIR)
 
-    (script,) = shlex.split(" ".join(runs.commands[0][2:]))[2:]
+    (script,) = shlex.split(runs.commands[0][-1])[2:]
     # group-writable files in the shared cache; copies in .venv, no links into the cache
     assert shlex.split(script) == [
         "umask",
@@ -431,7 +433,7 @@ def sbatch(sc, monkeypatch):
         def wait(self):
             return 0
 
-        def communicate(self):
+        def communicate(self, timeout=None):
             return b"Submitted batch job 123\n", b""
 
     monkeypatch.setattr(sc.subprocess, "Popen", Popen)
@@ -449,7 +451,7 @@ def test_queue_syncs_the_uv_env_before_sbatch(sc, custom, runs, sbatch):
     assert queue(sc, EPHYS_SPOCK) == (0, "123", "")
 
     (sync,) = runs.commands
-    assert "cd " + REPO_DIR + " && uv sync --locked" in sync[2]
+    assert "cd " + REPO_DIR + " && uv sync --locked" in sync[-1]
     assert len(sbatch) == 1 and "sbatch" in sbatch[0]
 
 

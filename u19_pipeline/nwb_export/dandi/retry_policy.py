@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import random
 import time
-from typing import TypeVar
 from collections.abc import Callable
 
 from u19_pipeline.nwb_export.config import (
@@ -32,9 +31,6 @@ from u19_pipeline.nwb_export.config import (
     MAX_DANDI_RETRIES,
 )
 from u19_pipeline.nwb_export.errors import NwbDandiUploadError
-
-T = TypeVar("T")
-
 
 # ---------------------------------------------------------------------------
 # Public helpers

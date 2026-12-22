@@ -30,7 +30,7 @@ from pathlib import Path
 
 
 def _upload_with_neuroconv(**kwargs) -> list[str]:
-    from neuroconv.tools.data_transfers import automatic_dandi_upload
+    from neuroconv.tools.data_transfers import automatic_dandi_upload  # type: ignore[ty:import-not-found]  # Installed with the NWB extra.
 
     return automatic_dandi_upload(**kwargs)
 

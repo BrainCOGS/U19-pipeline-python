@@ -375,7 +375,14 @@ class RecordingHandler:
         print("before BehaviorSync")
         print("rec_series['query_key']", rec_series["query_key"])
 
-        ephys_pipeline.BehaviorSync.populate(rec_series["query_key"])
+        # BehaviorSync.make re-raises its errors. A recording whose behavior sync fails (no pulses, counts that don't
+        # match the log) still goes on to spike sorting: record the error here and leave the session unsynced, as it
+        # was when make() swallowed it. populate_missing_syncbehavior_ephys retries it daily.
+        sync_errors = ephys_pipeline.BehaviorSync.populate(
+            rec_series["query_key"], suppress_errors=True
+        )["error_list"]
+        for sync_key, sync_error in sync_errors:
+            print(f"BehaviorSync failed for {sync_key}: {sync_error}")
 
         if len(ingested_recording) == 0:
             status_update = config.status_update_idx["ERROR_STATUS"]
@@ -482,11 +489,11 @@ class RecordingHandler:
         print("rec_series['query_key']")
         print(rec_series["query_key"])
 
-        # Populate ImagingPipelineSession and call matlab script that handles TiffSplits
+        # Populate ImagingPipelineSession and AcquiredTiff (AcquiredTiff.make inserts the TiffSplits)
         imaging_pipeline.ImagingPipelineSession.populate(rec_series["query_key"])
         imaging_pipeline.AcquiredTiff.populate(rec_series["query_key"])
 
-        # Retrieve all fovs records ingested in matlab Script
+        # Retrieve all fovs records ingested by AcquiredTiff.make
         fovs_ingested = (imaging_pipeline.TiffSplit & rec_series["query_key"]).fetch(
             "KEY", as_dict=True
         )

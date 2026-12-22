@@ -4,9 +4,9 @@ Run this after manually dropping the tables.
 """
 
 import json
+
 import datajoint as dj
 
-# Bypass env-var overrides — use ct5868 credentials from config file
 with open("dj_local_conf.json") as _f:
     _conf = json.load(_f)
 dj.config["database.host"] = _conf["database.host"]
@@ -30,5 +30,5 @@ for table_name in nwb_production.schema.list_tables():
     print(f"  {table_name}")
 
 print("\n=== #nwb_export_status ===")
-for r in nwb_production.NwbExportStatus.fetch(as_dict=True, order_by="status_id"):
+for r in nwb_production.NwbExportStatus().fetch(as_dict=True, order_by="status_id"):
     print(" ", r)

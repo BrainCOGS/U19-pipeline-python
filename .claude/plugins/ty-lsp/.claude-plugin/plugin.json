@@ -1,0 +1,18 @@
+{
+  "name": "ty-lsp",
+  "description": "Python language server (ty) for type checking and code intelligence, run from the project's uv environment",
+  "version": "1.0.0",
+  "author": {
+    "name": "BrainCOGS"
+  },
+  "lspServers": {
+    "ty": {
+      "command": "uv",
+      "args": ["run", "--no-sync", "ty", "server"],
+      "extensionToLanguage": {
+        ".py": "python",
+        ".pyi": "python"
+      }
+    }
+  }
+}

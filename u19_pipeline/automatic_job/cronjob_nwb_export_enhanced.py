@@ -11,41 +11,11 @@ Updates from original:
 - Supports DANDI upload workflow
 """
 
+import logging
 import sys
 import time
-import logging
-from pathlib import Path
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s - %(levelname)s - %(message)s",
-    handlers=[
-        logging.StreamHandler(sys.stdout),
-        logging.FileHandler("/tmp/nwb_export_cronjob.log"),
-    ],
-)
 logger = logging.getLogger(__name__)
-
-# Find and load configuration
-try:
-    from scripts.conf_file_finding import try_find_conf_file
-
-    try_find_conf_file()
-except ImportError:
-    logger.warning("Could not import conf_file_finding, using default config")
-
-time.sleep(1)  # Brief pause for config to load
-
-try:
-    from u19_pipeline.automatic_job.nwb_export_handler import NwbExportHandler
-    from u19_pipeline.nwb_export_enums import NwbExportStatusEnum
-    from u19_pipeline import nwb_production
-
-    logger.info("Successfully imported NWB export handler modules")
-except ImportError as e:
-    logger.exception("Failed to import required modules")
-    sys.exit(1)
 
 
 class NwbExportCronjob:
@@ -53,6 +23,12 @@ class NwbExportCronjob:
 
     def __init__(self):
         """Initialize cronjob with monitoring state."""
+        from u19_pipeline.automatic_job.nwb_export_handler import NwbExportHandler
+        from u19_pipeline.nwb_production import NwbExportJob, active_jobs
+
+        self.export_handler = NwbExportHandler
+        self.job_table = NwbExportJob
+        self.active_jobs = active_jobs
         self.start_time = time.time()
         self.jobs_processed = 0
         self.jobs_failed = 0
@@ -62,7 +38,7 @@ class NwbExportCronjob:
         """Verify database connection is working."""
         try:
             # Try a simple query
-            (nwb_production.NwbExportJob).fetch(limit=1)
+            self.job_table().fetch(limit=1)
             return True
         except Exception as e:
             logger.error(f"Database connection check failed: {e}")
@@ -71,7 +47,7 @@ class NwbExportCronjob:
     def get_active_job_count(self) -> int:
         """Return number of jobs currently being processed."""
         try:
-            return len(nwb_production.active_jobs())
+            return len(self.active_jobs())
         except Exception:
             return 0
 
@@ -97,13 +73,13 @@ class NwbExportCronjob:
                 return
 
             # Process active jobs
-            NwbExportHandler.pipeline_handler_main()
+            self.export_handler.pipeline_handler_main()
 
             # Update counters
             self.jobs_processed += 1
             self.last_error_time = None
 
-        except Exception as e:
+        except Exception:
             self.jobs_failed += 1
             self.last_error_time = time.time()
             logger.exception("Error in processing loop")
@@ -133,18 +109,34 @@ class NwbExportCronjob:
             except KeyboardInterrupt:
                 logger.info("Received SIGINT, shutting down gracefully...")
                 break
-            except Exception as e:
+            except Exception:
                 logger.exception("Unexpected error in main loop")
                 time.sleep(10)
 
 
 def main() -> int:
     """Entry point for cronjob."""
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s - %(levelname)s - %(message)s",
+        handlers=[
+            logging.StreamHandler(sys.stdout),
+            logging.FileHandler("/tmp/nwb_export_cronjob.log"),
+        ],
+    )
+    try:
+        from scripts.conf_file_finding import try_find_conf_file
+
+        try_find_conf_file()
+    except ImportError:
+        logger.warning("Could not import conf_file_finding, using default config")
+
+    time.sleep(1)  # Brief pause for config to load
     try:
         cronjob = NwbExportCronjob()
         cronjob.run_forever()
         return 0
-    except Exception as e:
+    except Exception:
         logger.exception("Fatal error")
         return 1
 

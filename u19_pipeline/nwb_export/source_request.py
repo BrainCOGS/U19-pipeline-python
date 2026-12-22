@@ -20,7 +20,7 @@ class Sources(NamedTuple):
     tiffs: list[Path]
 
 
-def _under_root(value: str | Path, root: Path) -> Path:
+def _under_root(value: object, root: Path) -> Path:
     if not isinstance(value, (str, Path)):
         raise TypeError("The export request is missing a source path.")
     path = Path(value)
@@ -34,7 +34,7 @@ def _under_root(value: str | Path, root: Path) -> Path:
 
 def _check_recording_tree(folder: Path, root: Path) -> None:
     # scandir reports symlinks from the directory listing, so only links cost a stat.
-    pending = [folder]
+    pending: list[str | Path] = [folder]
     while pending:
         with os.scandir(pending.pop()) as entries:
             for entry in entries:
@@ -110,12 +110,12 @@ def session_matches(snapshot: object, key: dict) -> bool:
     }
 
 
-def job_output(job: dict, *, queue_schema: str, root: Path = DATA_ROOT) -> Path:
+def job_output(job: dict, *, queue_schema: str | None, root: Path = DATA_ROOT) -> Path:
     job_id = job.get("nwb_job_id")
     if type(job_id) is not int or job_id <= 0:
         raise ValueError("The export job has an invalid ID.")
     output = job["output_filepath"]
-    if re.fullmatch(r"[a-zA-Z0-9_]+", queue_schema) is None:
+    if queue_schema is None or not re.fullmatch(r"[a-zA-Z0-9_]+", queue_schema):
         raise ValueError("The NWB queue schema name is invalid.")
     directory = root / "Processed" / "NWB"
     path = directory / queue_schema / f"{job_id}.nwb"
@@ -142,13 +142,13 @@ def _ensure_disk_space(output: Path, inputs) -> None:
 def _convert_raw_ephys(
     sources: Sources, output: Path, metadata: dict, session_date: date | None
 ) -> None:
-    from pynwb import NWBHDF5IO
-    from tank_lab_to_nwb.ephys.probe import add_probe_electrodes
-    from tank_lab_to_nwb.ephys.raw import add_raw_ephys, verify_raw_ephys
-    from tank_lab_to_nwb.ephys.session import build_session_sync
-    from tank_lab_to_nwb.ephys.spikeglx_layout import find_recording
-    from tank_lab_to_nwb.virmen.convert import build_nwbfile
-    from tank_lab_to_nwb.virmen.verify import verify_round_trip
+    from pynwb import NWBHDF5IO  # type: ignore[ty:import-not-found]  # NWB extra.
+    from tank_lab_to_nwb.ephys.probe import add_probe_electrodes  # type: ignore[ty:import-not-found]  # NWB extra.
+    from tank_lab_to_nwb.ephys.raw import add_raw_ephys, verify_raw_ephys  # type: ignore[ty:import-not-found]  # NWB extra.
+    from tank_lab_to_nwb.ephys.session import build_session_sync  # type: ignore[ty:import-not-found]  # NWB extra.
+    from tank_lab_to_nwb.ephys.spikeglx_layout import find_recording  # type: ignore[ty:import-not-found]  # NWB extra.
+    from tank_lab_to_nwb.virmen.convert import build_nwbfile  # type: ignore[ty:import-not-found]  # NWB extra.
+    from tank_lab_to_nwb.virmen.verify import verify_round_trip  # type: ignore[ty:import-not-found]  # NWB extra.
 
     raw = find_recording(sources.recording)
     if not raw.probes:
@@ -188,14 +188,14 @@ def convert_sources(
     with TemporaryDirectory(prefix=".nwb-", dir=output.parent) as draft:
         file = Path(draft) / output.name
         if sources.modality == "imaging":
-            from tank_lab_to_nwb.imaging.convert import convert_session
+            from tank_lab_to_nwb.imaging.convert import convert_session  # type: ignore[ty:import-not-found]  # NWB extra.
 
             _ensure_disk_space(file, sources.tiffs)
             convert_session(sources.behavior, sources.tiffs, file, metadata=metadata)
         elif sources.modality == "electrophysiology":
             _convert_raw_ephys(sources, file, metadata, session_date)
         else:
-            from tank_lab_to_nwb.virmen.convert import convert_log
+            from tank_lab_to_nwb.virmen.convert import convert_log  # type: ignore[ty:import-not-found]  # NWB extra.
 
             convert_log(sources.behavior, file, metadata=metadata)
         size_gb = file.stat().st_size / (1024**3)

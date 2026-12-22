@@ -24,7 +24,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-
 from u19_pipeline.nwb_export.errors import NwbExportError
 
 # ---------------------------------------------------------------------------

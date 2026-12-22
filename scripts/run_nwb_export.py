@@ -53,13 +53,11 @@ log = logging.getLogger("run_nwb_export")
 def _connect_dj() -> None:
     """Ensure DataJoint is connected, trying conf_file_finding first."""
     try:
-        from scripts.conf_file_finding import try_find_conf_file  # type: ignore
+        from scripts.conf_file_finding import try_find_conf_file
 
         try_find_conf_file()
     except Exception:
-        log.debug(
-            "Optional configuration or sync information unavailable", exc_info=True
-        )
+        log.debug("Local DataJoint configuration was unavailable", exc_info=True)
 
     import datajoint as dj
 
@@ -81,8 +79,8 @@ from u19_pipeline.nwb_export.conversion import (
 def _transition(
     nwb_production, job_key: dict, new_status_id: int, dry_run: bool
 ) -> None:
-    from u19_pipeline.nwb_export_enums import NwbExportStatusEnum  # type: ignore
-    from u19_pipeline.nwb_production import update_job_status  # type: ignore
+    from u19_pipeline.nwb_export_enums import NwbExportStatusEnum
+    from u19_pipeline.nwb_production import update_job_status
 
     new_status = NwbExportStatusEnum(new_status_id)
     log.info(f"  → {new_status.name}")
@@ -91,9 +89,9 @@ def _transition(
 
 
 def _fail(nwb_production, job_key: dict, exc: Exception, dry_run: bool) -> None:
-    from u19_pipeline.nwb_export.error_capture import capture_exception  # type: ignore
-    from u19_pipeline.nwb_export_enums import NwbExportStatusEnum  # type: ignore
-    from u19_pipeline.nwb_production import update_job_status  # type: ignore
+    from u19_pipeline.nwb_export.error_capture import capture_exception
+    from u19_pipeline.nwb_export_enums import NwbExportStatusEnum
+    from u19_pipeline.nwb_production import update_job_status
 
     tb = capture_exception(exc)
     log.error(f"Job FAILED: {tb['error_message']}")
@@ -117,8 +115,8 @@ def run(
     kilosort_dir: Path | None,
     dry_run: bool,
 ) -> None:
-    from u19_pipeline import nwb_production  # type: ignore
-    from u19_pipeline.nwb_export_enums import NwbExportStatusEnum  # type: ignore
+    from u19_pipeline import nwb_production
+    from u19_pipeline.nwb_export_enums import NwbExportStatusEnum
 
     job_key = {"nwb_job_id": job_id}
 
@@ -190,7 +188,7 @@ def run(
 
     try:
         from u19_pipeline.nwb_production_utils import (
-            validate_behavior_data_exists,  # type: ignore
+            validate_behavior_data_exists,
         )
 
         ok, msg = validate_behavior_data_exists(session_key)
@@ -205,8 +203,8 @@ def run(
     _transition(nwb_production, job_key, int(NwbExportStatusEnum.PROCESSING), dry_run)
 
     try:
-        from tank_lab_to_nwb.convert_towers_task.towersnwbconverter import (
-            TowersNWBConverter,  # type: ignore
+        from tank_lab_to_nwb.convert_towers_task.towersnwbconverter import (  # type: ignore[ty:import-not-found]  # NWB extra.
+            TowersNWBConverter,
         )
     except ImportError:
         log.error(
@@ -233,7 +231,9 @@ def run(
         )
 
         # Record actual file size
-        nwb_production.NwbExportJob.update1({**job_key, "actual_file_size_gb": size_gb})
+        nwb_production.NwbExportJob().update1(
+            {**job_key, "actual_file_size_gb": size_gb}
+        )
 
     except Exception as exc:
         log.error(traceback.format_exc())
@@ -309,7 +309,7 @@ def _get_pending_job_ids() -> list[int]:
     """Return nwb_job_ids for all jobs not in a terminal state (COMPLETED / FAILED)."""
 
     from u19_pipeline import (
-        nwb_production,  # type: ignore
+        nwb_production,
     )
     from u19_pipeline.nwb_export_enums import NwbExportStatusEnum
 

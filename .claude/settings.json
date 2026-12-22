@@ -1,0 +1,26 @@
+{
+  "extraKnownMarketplaces": {
+    "u19-pipeline": {
+      "source": {
+        "source": "settings",
+        "name": "u19-pipeline",
+        "plugins": [
+          {
+            "name": "ty-lsp",
+            "description": "Python language server (ty) for type checking and code intelligence",
+            "source": {
+              "source": "git-subdir",
+              "url": "https://github.com/BrainCOGS/U19-pipeline-python.git",
+              "path": ".claude/plugins/ty-lsp",
+              "ref": "master"
+            }
+          }
+        ]
+      }
+    }
+  },
+  "enabledPlugins": {
+    "ty-lsp@u19-pipeline": true,
+    "pyright-lsp@claude-plugins-official": false
+  }
+}

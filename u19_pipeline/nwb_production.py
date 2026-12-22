@@ -14,7 +14,6 @@ from datetime import datetime
 from typing import Any
 
 import datajoint as dj
-
 from u19_pipeline.nwb_export.credentials_crypto import decrypt_api_key, encrypt_api_key
 from u19_pipeline.nwb_export.dandi.eligibility import is_eligible_for_upload
 from u19_pipeline.nwb_export.dandi.instance import FLAG_NAME as DANDI_FLAG
@@ -282,7 +281,8 @@ def submit_nwb_export_job(
         ValueError: If session_key invalid
         Exception: If database operation fails
     """
-    from u19_pipeline import acquisition  # Avoid circular imports
+
+    from u19_pipeline import acquisition
 
     # Validate session exists
     if not (acquisition.Session & session_key).fetch():
@@ -300,7 +300,7 @@ def submit_nwb_export_job(
         "export_parameters": str(export_params) if export_params else None,
     }
 
-    NwbExportJob.insert1(job_record)
+    NwbExportJob().insert1(job_record)
 
     # Get auto-generated job ID. A session can have multiple jobs, so filtering
     # by session_key alone is not unique. Filter by the (session_key, job_name)
@@ -322,7 +322,7 @@ def submit_nwb_export_job(
             if modality_name == "imaging" and numbers
             else None,
         }
-        NwbExportModality.insert1(mod_record)
+        NwbExportModality().insert1(mod_record)
 
     return job_id
 
@@ -355,8 +355,8 @@ def update_job_status(
     with NwbExportJob.connection.transaction:
         if old_status is None:
             old_status = (NwbExportJob & job_key).fetch1("status_id")
-        NwbExportJob.update1(update_dict)
-        NwbExportLogStatus.insert1(
+        NwbExportJob().update1(update_dict)
+        NwbExportLogStatus().insert1(
             {
                 **job_key,
                 "status_old": old_status,
@@ -439,9 +439,9 @@ def save_dandi_api_key(
         "dandi_username": dandi_username,
     }
     if DandiCredentials & {"user_id": user_id}:
-        DandiCredentials.update1({**row, "updated_timestamp": now})
+        DandiCredentials().update1({**row, "updated_timestamp": now})
     else:
-        DandiCredentials.insert1({**row, "created_timestamp": now})
+        DandiCredentials().insert1({**row, "created_timestamp": now})
 
 
 def get_dandi_api_key(user_id: str, server: DandiServer | None = None) -> str | None:
@@ -496,7 +496,7 @@ def _clear_default(user_id: str, instance: str) -> None:
         DandiRegisteredDandiset
         & {"user_id": user_id, "dandi_instance": instance, "is_default": 1}
     ).fetch("KEY"):
-        DandiRegisteredDandiset.update1({**row, "is_default": 0})
+        DandiRegisteredDandiset().update1({**row, "is_default": 0})
 
 
 def add_user_dandiset(
@@ -531,7 +531,7 @@ def add_user_dandiset(
     with DandiRegisteredDandiset.connection.transaction:
         if is_default:
             _clear_default(user_id, instance)
-        DandiRegisteredDandiset.insert1(row, replace=True)
+        DandiRegisteredDandiset().insert1(row, replace=True)
 
 
 def remove_user_dandiset(user_id: str, dandiset_id: str) -> None:
@@ -563,7 +563,7 @@ def set_default_dandiset(
     with DandiRegisteredDandiset.connection.transaction:
         target = (DandiRegisteredDandiset & key).fetch1("KEY")
         _clear_default(user_id, instance)
-        DandiRegisteredDandiset.update1({**target, "is_default": 1})
+        DandiRegisteredDandiset().update1({**target, "is_default": 1})
 
 
 # ---------------------------------------------------------------------------

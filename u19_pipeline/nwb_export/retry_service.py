@@ -40,7 +40,7 @@ def retry_failed_job(job_key: dict[str, Any]) -> None:
         KeyError:   If the job does not exist.
     """
     # Import here to avoid circular dependency at module load time
-    from u19_pipeline import nwb_production  # type: ignore
+    from u19_pipeline import nwb_production
 
     current_status, _ = nwb_production.get_job_status(job_key)
 

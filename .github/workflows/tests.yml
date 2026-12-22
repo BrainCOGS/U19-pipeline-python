@@ -30,18 +30,25 @@ jobs:
             deps: base
           - python-version: "3.14"
             deps: base
-          # Install both `pipeline` and `nwb` so their optional tests run.
-          # --require-extras fails the job if an optional import is missing.
+          # The `pipeline` extra (suite2p, cellpose, element-* git deps), so
+          # the importorskip-guarded tests actually run. --require-extras
+          # turns those skips into failures, so a broken install fails here
+          # instead of passing with everything skipped. The NWB tests have
+          # their own job, because the two extras can't be installed together.
           - python-version: "3.13"
             deps: pipeline
-            pytest-args: --require-extras
+            pytest-args: --require-extras --ignore=tests/nwb_export
+          # The `nwb` extra (tank-lab-to-nwb, neuroconv, nwbinspector).
+          - python-version: "3.13"
+            deps: nwb
+            pytest-args: --require-extras tests/nwb_export
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           python-version: ${{ matrix.python-version }}
@@ -55,12 +62,14 @@ jobs:
         run: |
           if [ "$DEPS" = pipeline ]; then
             mapfile -t skip < <(
-              uv export --locked --extra pipeline --extra nwb --no-hashes --no-header --no-annotate \
+              uv export --locked --extra pipeline --no-hashes --no-header --no-annotate \
                 | grep -oE '^(torch|torchvision|triton|nvidia-[a-z0-9-]+|cuda-[a-z0-9-]+)\b' \
                 | sort -u
             )
             echo "Not installing: ${skip[*]}"
-            uv sync --locked --extra pipeline --extra nwb "${skip[@]/#/--no-install-package=}"
+            uv sync --locked --extra pipeline "${skip[@]/#/--no-install-package=}"
+          elif [ "$DEPS" = nwb ]; then
+            uv sync --locked --extra nwb
           else
             uv sync --locked
           fi
@@ -76,7 +85,7 @@ jobs:
         if: matrix.deps == 'pipeline'
         run: |
           mapfile -t pins < <(
-            uv export --locked --extra pipeline --extra nwb --no-hashes --no-header --no-annotate \
+            uv export --locked --extra pipeline --no-hashes --no-header --no-annotate \
               | grep -E '^(torch|torchvision)=='
           )
           echo "Installing ${pins[*]} from the PyTorch CPU index"
@@ -100,11 +109,13 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
 
       # Audits the whole locked tree (all extras) against OSV and fails on any
       # finding. `--locked` also asserts uv.lock matches pyproject.toml.
       - name: Audit dependencies
-        run: uv audit --locked
+        # GHSA-rr9w-vmjp-9cg9: Pillow ImageMath, which this repo doesn't use. No
+        # fixed release yet; the audit fails again once there is one.
+        run: uv audit --locked --ignore-until-fixed GHSA-rr9w-vmjp-9cg9

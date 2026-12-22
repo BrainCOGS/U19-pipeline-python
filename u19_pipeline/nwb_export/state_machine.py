@@ -26,26 +26,25 @@ Usage::
 
 from __future__ import annotations
 
-
 from u19_pipeline.nwb_export.errors import NwbStatusTransitionError
-from u19_pipeline.nwb_export_enums import NwbExportStatusEnum as Status
+from u19_pipeline.nwb_export_enums import NwbExportStatusEnum as _Status
 
 # ---------------------------------------------------------------------------
 # Canonical transition table
 # ---------------------------------------------------------------------------
 
-ALLOWED_TRANSITIONS: dict[Status, set[Status]] = {
-    Status.QUEUED: {Status.DATA_VALIDATION},
-    Status.DATA_VALIDATION: {Status.PROCESSING, Status.FAILED},
-    Status.PROCESSING: {Status.VALIDATION, Status.FAILED},
+ALLOWED_TRANSITIONS: dict[_Status, set[_Status]] = {
+    _Status.QUEUED: {_Status.DATA_VALIDATION},
+    _Status.DATA_VALIDATION: {_Status.PROCESSING, _Status.FAILED},
+    _Status.PROCESSING: {_Status.VALIDATION, _Status.FAILED},
     # VALIDATION is the review state; only the owner's upload request leaves it.
-    Status.VALIDATION: {Status.UPLOAD, Status.FAILED},
-    Status.UPLOAD: {Status.UPLOADED, Status.FAILED},
-    Status.UPLOADED: {Status.COMPLETED},
+    _Status.VALIDATION: {_Status.UPLOAD, _Status.FAILED},
+    _Status.UPLOAD: {_Status.UPLOADED, _Status.FAILED},
+    _Status.UPLOADED: {_Status.COMPLETED},
     # Terminal states — explicitly present with empty sets so they are not
     # accidentally omitted from the map.
-    Status.COMPLETED: set(),
-    Status.FAILED: set(),
+    _Status.COMPLETED: set(),
+    _Status.FAILED: set(),
 }
 
 
@@ -54,12 +53,12 @@ ALLOWED_TRANSITIONS: dict[Status, set[Status]] = {
 # ---------------------------------------------------------------------------
 
 
-def is_valid_transition(from_state: Status, to_state: Status) -> bool:
+def is_valid_transition(from_state: _Status, to_state: _Status) -> bool:
     """Return True if transitioning from *from_state* to *to_state* is allowed."""
     return to_state in ALLOWED_TRANSITIONS.get(from_state, set())
 
 
-def assert_valid_transition(from_state: Status, to_state: Status) -> None:
+def assert_valid_transition(from_state: _Status, to_state: _Status) -> None:
     """Raise :exc:`NwbStatusTransitionError` if the transition is not allowed.
 
     Args:

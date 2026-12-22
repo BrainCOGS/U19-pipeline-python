@@ -16,11 +16,9 @@ much easier!
 
 """
 
-import numpy as np
-import matplotlib.pyplot as plt
 from pathlib import Path
-from tkinter import Tk
-from tkinter import filedialog
+
+import numpy as np
 
 
 # Parse ini file returning a dictionary whose keys are the metadata
@@ -394,6 +392,9 @@ def ExtractDigital(rawData, firstSamp, lastSamp, dwReq, dLineList, meta):
 # data file, without any optimization for efficiency.
 #
 def main():
+    from tkinter import Tk, filedialog
+
+    import matplotlib.pyplot as plt
 
     # Get file from user
     root = Tk()  # create the Tkinter widget

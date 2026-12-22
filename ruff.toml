@@ -11,7 +11,12 @@ target-version = "py312"
 line-length = 88
 
 # Notebooks are exploratory and not linted.
-extend-exclude = ["notebooks"]
+# The two specs/ files are planning templates, not code that runs.
+extend-exclude = [
+    "notebooks",
+    "specs/001-nwb-export-handler/nwb_export_handler_template.py",
+    "specs/001-nwb-export-handler/test_nwb_export_handler.py",
+]
 
 [lint]
 # extend-select keeps ruff's defaults (E4, E7, E9, F) and adds the BrainCOGS
@@ -27,6 +32,7 @@ extend-select = [
     "SIM",  # flake8-simplify
     "UP",   # pyupgrade
     "C4",   # flake8-comprehensions
+    "PGH003", # bare `# type: ignore`: name the rule (see "Type checking" in AGENTS.md)
 ]
 
 ignore = [
@@ -86,7 +92,7 @@ ignore = [
 "tests/utils/test_tiff_header_behav_sync.py" = ["RUF100"]
 "tests/utils/test_tiff_utils.py" = ["RUF100"]
 "u19_pipeline/alert_system/behavior_metrics.py" = ["UP039"]
-"u19_pipeline/alert_system/live_monitor_alert/live_monitor_alert.py" = ["DTZ002", "SIM113", "SIM118"]
+"u19_pipeline/alert_system/live_monitor_alert/live_monitor_alert.py" = ["DTZ002", "SIM118"]
 "u19_pipeline/alert_system/main_alert_system.py" = ["SIM118"]
 "u19_pipeline/alert_system/noDB_backup_creation/noDB_backup_creation_script.py" = ["F811", "N999"]
 "u19_pipeline/alert_system/rig_maintenance/check_rig_maintenance.py" = ["B009", "RUF010", "S110", "SIM105", "SIM115", "TRY401"]

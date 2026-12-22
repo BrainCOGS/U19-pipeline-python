@@ -97,9 +97,11 @@ def test_version_one_jobs_keep_existing_output_names_without_a_request_id(tmp_pa
         )
 
 
+# The converter's matio dependency sets this deprecated pandas option at import.
+@pytest.mark.filterwarnings("ignore:The 'future.infer_string' option")
 def test_failed_conversion_does_not_publish_partial_output(tmp_path, monkeypatch):
     pytest.importorskip("tank_lab_to_nwb", exc_type=ImportError)
-    from tank_lab_to_nwb.virmen import convert
+    from tank_lab_to_nwb.virmen import convert  # type: ignore[ty:import-not-found]  # NWB extra.
 
     def fail_after_write(_behavior, draft, **_kwargs):
         draft.write_bytes(b"partial")

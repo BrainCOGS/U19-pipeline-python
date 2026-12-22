@@ -84,12 +84,14 @@ def test_free_queue_is_reserved():
 def test_dead_reservation_is_replaced():
     jobs = FakeJobs(row=_row())
     assert reservation.reserve_queue_pass(jobs, "nwb_export_job", {})
+    assert jobs.row is not None
     assert jobs.row["connection_id"] == 8
 
 
 def test_live_connection_keeps_the_reservation():
     jobs = FakeJobs(row=_row(), live=True)
     assert not reservation.reserve_queue_pass(jobs, "nwb_export_job", {})
+    assert jobs.row is not None
     assert jobs.row["connection_id"] == 7
 
 

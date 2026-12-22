@@ -15,15 +15,23 @@ dependencies = [
     # Exactly 0.14.10: the first 0.14 release without pkg_resources, and 2.x
     # cannot read dj_local_conf.json or the MATLAB-shared schemas.
     "datajoint==0.14.10",
+    "cryptography",
     "icalevents>=0.3.0",
-    "numpy>=1.23",
+    # numpy 2.5 returns complex arrays from linalg.eig, which breaks skimage's EllipseModel
+    # (pupil diameter, pupillometry_handler.getPupilDiameter) up to scikit-image 0.26.
+    # scikit-image 0.27 handles it: once 0.27.0 is released and past exclude-newer,
+    # require scikit-image>=0.27 instead and drop this cap.
+    "numpy>=1.23,<2.5",
     "pandas>=2.0",
     "python-dotenv>=0.20",
     "scikit-image",
     "scipy",
     "tables>=3.8",
     "astropy>=6.0",
-    "openpyxl"
+    "openpyxl",
+    "requests>=2.34.2",
+    # Behavior <-> recording alignment (packages/u19-alignment).
+    "u19-alignment",
 ]
 requires-python = ">=3.12"
 
@@ -52,10 +60,19 @@ pipeline = [
     "tifffile",
 ]
 
-# Worker dependencies for NWB exports. Run the worker with Python 3.12 or 3.13.
+# The NWB converter. It aligns imaging to behavior from the TIFF headers' I2C
+# packets and verifies what it writes; the export handler only finds inputs.
 nwb = [
     "tank-lab-to-nwb; python_version < '3.14'",
-    "nwbinspector",
+    # The worker inspects each file before it is offered for review.
+    "nwbinspector; python_version < '3.14'",
+    # DataJoint lookups for ephys validation and imaging input discovery.
+    "element-array-ephys @ git+https://github.com/BrainCOGS/element-array-ephys.git ; python_version < '3.14'",
+    "element-calcium-imaging @ git+https://github.com/BrainCOGS/element-calcium-imaging.git ; python_version < '3.14'",
+    "element-interface @ git+https://github.com/datajoint/element-interface.git ; python_version < '3.14'",
+    "scikit-learn; python_version < '3.14'",
+    # neuroconv still imports the zarr 2 API.
+    "zarr<3; python_version < '3.14'",
 ]
 
 [tool.setuptools]
@@ -76,20 +93,25 @@ dev = [
     "ipykernel>=6.29.5",
     "pytest>=9.1.1",
     "ruff>=0.9.10",
+    "ty>=0.0.110",
 ]
 
 [tool.pytest.ini_options]
 minversion = "9.0"
 # pytest 9 reads pyproject.toml natively and needs "args"-type options as TOML lists.
-addopts = ["-ra", "--showlocals", "--strict-config", "--strict-markers", "--import-mode=importlib", "--doctest-modules", "-m", "not with_db"]
+addopts = ["-ra", "--showlocals", "--strict-config", "--strict-markers", "--import-mode=importlib", "--doctest-modules",
+    # dash (pipeline extra) ships a pytest plugin that nothing here uses, and its
+    # old-style hook markers raise PytestRemovedIn10Warning while pytest loads it.
+    "-p", "no:dash",
+    # Same for anyio (nwb extra): it imports a name that pytest has deprecated.
+    "-p", "no:anyio"]
 xfail_strict = true
 log_level = "INFO"
 testpaths = ["tests"]
 pythonpath = ["tests"]
 markers = [
-    "no_db: NWB tests that run without a database",
-    "with_db: legacy NWB integration tests for the original schema; excluded from the current suite",
     "db: needs a DataJoint database (dj_local_conf.json + reachable server); skipped when unavailable, see tests/dbskip.py",
+    "no_db: NWB tests that run without a DataJoint database",
 ]
 filterwarnings = [
     "error",
@@ -99,23 +121,39 @@ filterwarnings = [
 ]
 
 [tool.uv]
-exclude-newer = "14 days"
-# Exempt from the cooldown: datajoint 0.14.10 (drops pkg_resources) and the
-# pyjwt 2.15 / werkzeug 3.1.9 security fixes.
-# Also the releases that fix what `uv audit` flags, uploaded inside the window:
-# certifi 2026.10.19 (PYSEC-2026-4320, compromised emSign roots), Pillow 13.0.0
-# (TiffDecode / multi-frame loader advisories), filelock 4.2.1, gitpython 3.2.1
-# and setuptools 84.1.0. Drop each once that release is older than the window.
-# Security fixes: dnspython 2.9.2, soupsieve 4.0.0, tornado 6.6.1.
-# Dated package cutoffs admit these fixes without relaxing the global cooldown.
-exclude-newer-package = { datajoint = "0 days", pyjwt = "0 days", werkzeug = "0 days", certifi = "2026-10-21T00:00:00Z", pillow = "2026-10-17T00:00:00Z", filelock = "2026-10-18T00:00:00Z", gitpython = "2026-10-15T00:00:00Z", setuptools = "2026-10-20T00:00:00Z", dnspython = "2026-11-04T00:00:00Z", soupsieve = "2026-11-04T00:00:00Z", tornado = "2026-11-10T00:00:00Z" }
+exclude-newer = "7 days"
+# To take a security fix that is still inside the window, exempt that package
+# with a dated cutoff, e.g. `exclude-newer-package = { pyjwt = "2026-12-01" }`,
+# and drop it once the release is older than the window: a leftover date holds
+# the package back and blocks later fixes.
 # `uv audit` is still behind a preview flag. Declaring it here lets CI and
 # local runs call `uv audit` without `--preview-features audit-command`.
 preview-features = ["audit-command"]
+# Keep the converter's zarr 2 stack separate from the pipeline's zarr 3 stack.
+conflicts = [[{ extra = "pipeline" }, { extra = "nwb" }]]
+# tank-lab-to-nwb requires u19-alignment from git (a U19 commit), and uv refuses
+# two URLs for one package ("conflicting URLs"). The override makes every
+# requirement of it resolve to the workspace copy below. Side effect: an
+# overridden member's dev group isn't locked, so the package's CI adds pytest
+# itself (`uv run --with pytest`).
+override-dependencies = ["u19-alignment[tiff]"]
 
-# NeuroConv still needs the zarr 2 API at import.
-constraint-dependencies = ["zarr<3"]
+[tool.uv.audit]
+# GHSA-3r7g-mq96-7hhc: PyTables unpickles HDF5 attributes on read, so opening an
+# untrusted .h5 file can run code. No fixed release is on PyPI yet (latest is
+# 3.11.1). The pipeline reads .h5 files written by the lab's own rigs and DLC
+# runs. Once PyTables 3.12 is out, upgrade and set allow_pickle=False.
+ignore-until-fixed = ["GHSA-3r7g-mq96-7hhc"]
+
+[tool.uv.workspace]
+members = ["packages/u19-alignment"]
 
 [tool.uv.sources]
-tank-lab-to-nwb = { git = "https://github.com/BrainCOGS/tank-lab-to-nwb", rev = "7ef7b649250b6d669e9214a6f51ec13a24fbe204" }
+u19-alignment = { workspace = true }
+# Pinned to a commit. Bump it when the converter changes; the export calls
+# tank_lab_to_nwb.imaging.convert.convert_session and .suite2p.convert_suite2p.
+# The consolidated converter uses u19-alignment for imaging and ephys.
+tank-lab-to-nwb = { git = "https://github.com/BrainCOGS/tank-lab-to-nwb", rev = "29a4e898314fd82ae219ffdb0d3a6403074ef422" }
+# tank-lab-to-nwb installs this from its tag until it's on PyPI, and uv doesn't
+# take a dependency's sources, so it's repeated here.
 ndx-tank-metadata = { git = "https://github.com/BrainCOGS/ndx-tank-metadata", tag = "v0.5.0" }
