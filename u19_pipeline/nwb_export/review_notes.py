@@ -4,6 +4,7 @@ The converter writes corrections, notes and placeholder values into the NWB file
 website shows the validation report, not the file, so they go into that report.
 """
 
+import re
 from pathlib import Path
 
 CORRECTIONS = "scratch/provisional_corrections"
@@ -42,8 +43,44 @@ def _placeholders(file) -> list[tuple[str, str]]:
             found.append((PLACEHOLDER, f"{name}: {text}"))
 
     if "general" in file:
-        file["general"].visititems(visit)
+        for name, group in file["general"].items():
+            # ViRMEn's own settings are data, whatever they say.
+            if name != "LabMetaData":
+                visit(name, group)
+                if isinstance(group, h5py.Group):
+                    group.visititems(
+                        lambda path, item, at=name: visit(f"{at}/{path}", item)
+                    )
     return found
+
+
+def unsettled_values(path: Path) -> list[str]:
+    """What has to be real or confirmed before the file is public, by short names."""
+    import h5py
+
+    with h5py.File(path) as file:
+        corrections = [
+            f"to be confirmed: {message}"
+            for importance, message in _corrections(file)
+            if importance == TO_CONFIRM
+        ]
+        names = [message.partition(": ")[0] for _, message in _placeholders(file)]
+    # One name for all imaging planes.
+    names = [
+        re.sub(r"(ImagingPlane|OpticalChannel)[^/]*", r"\1*", name) for name in names
+    ]
+    return [*dict.fromkeys(names), *corrections]
+
+
+def check_settled(path: Path) -> None:
+    """Refuse a file for the public archive while it has unsettled values."""
+    if found := unsettled_values(path):
+        text = "; ".join(found)
+        text = text if len(text) <= 330 else f"{text[:327]}..."
+        raise ValueError(
+            "This file cannot go to the public DANDI archive yet. It has placeholder "
+            f"values or corrections to be confirmed: {text}. The sandbox still takes it."
+        )
 
 
 def review_notes(path: Path) -> list[dict[str, str]]:

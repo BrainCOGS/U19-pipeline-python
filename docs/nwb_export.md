@@ -58,8 +58,8 @@ per-job so one bad job can't wedge the whole batch; it is recorded as a
 `error_exception` column's width). The loop sleeps 1 second between jobs.
 
 Stage methods share a return contract: `(success: bool, error_info: dict)`
-where `error_info` has `error_message` (truncated to 255 chars — the column
-width) and `error_exception` (4095 chars).
+where `error_info` has `error_message` (at most 512 chars, losing its middle; see
+`short_message`) and `error_exception` (4095 chars).
 
 | Stage | Method | What it does | Where it can fail |
 |---|---|---|---|
@@ -80,6 +80,29 @@ it was not sent to.
 content at the path, the upload counts as done; other content is refused, and the owner
 must remove it on DANDI or choose another dandiset. After an upload it compares the
 digest and size that DANDI stored, and records the asset ID in `dandi_asset_id`.
+
+**The public archive only gets settled files.** The converter fills what it doesn't know
+with texts that say "placeholder", and lists corrections that the data's owner still has to
+confirm. While a file has either, the website and `process_upload` refuse an upload to the
+public archive and name each value (`review_notes.py`). The sandbox takes such a file.
+Fix the source of the value, such as the subject's row in the database, then export again.
+
+**Where the values come from** (issue #293)
+- Institution: "Princeton University", or `NWB_INSTITUTION` in the worker's environment.
+- Registered sessions: experimenter (the subject's owner, `lab.User.full_name`), lab
+  (`lab.UserLab` and the PI in `lab.Lab`), and the subject's sex, date of birth and line
+  with its strain and species (`subject.Subject`, `subject.Line`).
+- Hand-picked sources: the optional `details` of the request, which the page asks for
+  (`details.py`).
+- Nothing gives the indicator, brain area and wavelengths of an imaging recording yet, so
+  imaging files can't go to the public archive.
+
+**Differences to look at.** The validation report says "To check" when the log's date or
+animal differs from the recording's or the registered session's (`source_checks.py`). That
+doesn't stop an upload.
+
+**Staging.** An upload makes a hard link beside the file. If the share has no hard links,
+or `NWB_UPLOAD_DIR` names a folder, it makes a copy there and first checks the free space.
 
 ### Entry points
 
@@ -172,7 +195,7 @@ process_nwb_conversion
     run_imaging_conversion
       resolve_imaging_tiffs      TiffSplit.File -> paths; originalStacks for per-ROI splits
       resolve_suite2p_dirs       ProcessingTask.processing_output_dir, finished runs only
-      converter_metadata         experimenter, subject sex and date of birth from the DB
+      converter_metadata         experimenter, lab and subject details from the DB
       tank_lab_to_nwb.imaging.convert.convert_session      raw TIFFs + behavior
       tank_lab_to_nwb.imaging.suite2p.convert_suite2p      Suite2p + behavior
 ```

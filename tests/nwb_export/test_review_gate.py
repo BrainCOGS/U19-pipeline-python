@@ -108,7 +108,7 @@ def test_only_a_requested_upload_uploads(worker, monkeypatch):
     assert uploading == [Status.UPLOAD]
 
 
-def _upload(worker, monkeypatch, rows, **fields):
+def _upload(worker, monkeypatch, rows, output=OUTPUT, **fields):
     """process_upload with these DANDI rows and a key saved for each server."""
     client = MagicMock()
     client.return_value.upload.return_value = "asset-id"
@@ -124,7 +124,7 @@ def _upload(worker, monkeypatch, rows, **fields):
     ]
     tables.get_dandi_api_key.side_effect = lambda _user, server: f"{server.name}-key"
     tables.update_job_status.side_effect = lambda *_args, also, **_kwargs: also()
-    monkeypatch.setattr(worker, "_find_old_output", lambda job: OUTPUT)
+    monkeypatch.setattr(worker, "_find_old_output", lambda job: output)
     job = {"nwb_job_id": 1, "user_id": "tester", "nwb_file_hash": HASH, **fields}
     return worker.NwbExportHandler.process_upload(job), client
 
@@ -152,8 +152,11 @@ def test_upload_uses_the_recorded_server_and_its_key(worker, monkeypatch, server
     """An upload finished on the other server changes nothing."""
     other = {"sandbox": "production", "production": "sandbox"}[server]
     rows = [(other, 1), ("unknown", 0), (server, 0)]
+    checked = []
+    monkeypatch.setattr(worker, "check_settled", checked.append)
     (ok, _), client = _upload(worker, monkeypatch, rows)
     assert ok
+    assert checked == ([OUTPUT] if server == "production" else [])
     client.assert_called_once_with(
         api_key=f"{server}-key", dandiset_id="000003", sandbox=server == "sandbox"
     )
@@ -161,6 +164,22 @@ def test_upload_uses_the_recorded_server_and_its_key(worker, monkeypatch, server
     recorded = worker.nwb_production.NwbExportJobDandi.return_value.update1.call_args
     assert recorded.args[0]["dandi_instance"] == server
     assert recorded.args[0]["dandi_asset_id"] == "asset-id"
+
+
+@pytest.mark.parametrize("server", ["sandbox", "production"])
+def test_the_worker_looks_for_placeholders_itself(
+    worker, monkeypatch, tmp_path, server
+):
+    """Issue #293: also for a file checked before the report listed placeholders."""
+    h5py = pytest.importorskip("h5py")
+    path = tmp_path / "1.nwb"
+    with h5py.File(path, "w") as file:
+        file["general/lab"] = "Placeholder Lab"
+    (ok, error), client = _upload(worker, monkeypatch, [(server, 0)], path)
+    assert ok is (server == "sandbox")
+    if server == "production":
+        assert "corrections to be confirmed: lab." in error["error_message"]
+        client.assert_not_called()
 
 
 def test_a_key_of_the_other_server_is_not_used(worker, monkeypatch):

@@ -20,6 +20,12 @@ Do steps 1 to 7 with the test database (`u19_test_`) first, then with production
   Make it once with `openssl rand -hex 32`, and never commit it. Without it, exports
   work and DANDI uploads don't. If it changes, users must save their DANDI keys again.
 
+- Optional settings in the worker's `nwb_export.env`: `NWB_INSTITUTION` (default
+  "Princeton University") and `NWB_UPLOAD_DIR`, a scratch folder for copies of files being
+  uploaded. Without it, uploads use a hard link beside the file.
+- Full names (`lab.User.full_name`, first and last) and labs (`lab.UserLab`) of the people
+  who export. Without them, their files can't go to the public DANDI archive.
+
 ## Checklist
 
 1. **Stop the worker.** On every host that may run one, `pgrep -af cronjob_nwb_export`

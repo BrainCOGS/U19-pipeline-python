@@ -166,6 +166,39 @@ def test_bad_ephys_channels_are_refused(tmp_path, options):
         )
 
 
+@pytest.mark.parametrize(
+    ("kind", "meta", "lines", "refused"),
+    [
+        (
+            "nidq",
+            "syncNiChanType=1\nsyncNiChan=0",
+            (3, 4),
+            {0: "sync", 3: "own", 4: "own"},
+        ),
+        ("nidq", "syncNiChanType=0\nsyncNiChan=0", None, {}),
+        ("obx0.obx", "snsXaDwSy=3,0,1", None, {1: "trial", 2: "iteration"}),
+        ("obx0.obx", "snsXaDwSy=8,0,1", (3, 4), {3: "own", 4: "own"}),
+        ("obx0.obx", "snsXaDwSy=12,1,1", None, {}),
+    ],
+)
+def test_the_laser_input_carries_no_other_signal(tmp_path, kind, meta, lines, refused):
+    """Issue #293: the sync pulses were written as laser pulses."""
+    options = {}
+    if lines:
+        options["behavior_lines"] = {"source": "analog", "channels": list(lines)}
+    request = _ephys_request(tmp_path, **options)
+    run = tmp_path / "recording"
+    (run / f"run_g0_t0.{kind}.meta").write_text(meta)
+    for laser in range(6):
+        request["recording"]["laser_channel"] = laser
+        if laser in refused:
+            with pytest.raises(ValueError, match=refused[laser]):
+                source_request.resolve_sources(request, root=tmp_path)
+        else:
+            sources = source_request.resolve_sources(request, root=tmp_path)
+            assert sources.laser_channel == laser
+
+
 def test_imaging_requests_have_no_channels(tmp_path):
     (tmp_path / "a.tif").touch()
     selected = {

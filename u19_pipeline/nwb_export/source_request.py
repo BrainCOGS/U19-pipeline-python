@@ -8,6 +8,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import NamedTuple
 
+from u19_pipeline.nwb_export.details import set_subject_id
+from u19_pipeline.nwb_export.source_checks import read_meta
+
 DATA_ROOT = Path("/mnt/cup/braininit/Data")
 TIFF_SUFFIXES = {".tif", ".tiff"}
 MODALITIES = {"imaging", "electrophysiology"}
@@ -93,6 +96,25 @@ def _ephys_channels(selected: dict) -> tuple[dict | None, int | None]:
     ):
         raise ValueError("The laser command needs its own analog input channel.")
     return lines, laser
+
+
+def _check_laser_input(recording: Path, lines: dict | None, laser: int | None) -> None:
+    """Refuse a laser input that carries the recording's sync, trial or iteration pulses."""
+    if laser is None:
+        return
+    kind, meta = read_meta(recording)
+    used = {}
+    if kind == "nidq" and meta.get("syncNiChanType", "0") != "0":
+        used[int(meta.get("syncNiChan", "0"))] = "sync"
+    # The converter reads a OneBox without digital lines from these inputs.
+    saved = meta.get("snsXaDwSy", "").split(",")
+    if kind == "obx" and lines is None and len(saved) == 3 and int(saved[1]) == 0:
+        used.update({1: "trial", 2: "iteration"})
+    if laser in used:
+        raise ValueError(
+            f"The laser input XA{laser} carries the {used[laser]} pulses of this "
+            "recording. Choose a different input for the laser."
+        )
 
 
 def _raw_choice(selected: dict) -> tuple[str, ...]:
@@ -209,6 +231,7 @@ def resolve_sources(request: dict, *, root: Path = DATA_ROOT) -> Sources:
     if modality == "electrophysiology":
         if not recording.is_dir():
             raise ValueError("Choose a SpikeGLX recording folder.")
+        _check_laser_input(recording, behavior_lines, laser_channel)
         if stopped_early or selected.get("suite2p") is not None:
             raise ValueError(
                 "Only imaging recordings have Suite2p output or can be "
@@ -488,8 +511,28 @@ def _run_imaging_converter(sources: Sources, output: Path, metadata: dict):
     )
 
 
+def describe_contents(sources: Sources) -> str:
+    """The experiment description of a file, which says only what is known."""
+    if sources.modality is None:
+        return "ViRMEn behavior session."
+    if sources.modality == "imaging":
+        what = "Suite2p results of" if sources.suite2p else "raw"
+        return f"ViRMEn behavior with {what} two-photon imaging."
+    parts = ["raw data"] if sources.raw else []
+    parts += ["sorted units"] if sources.sorted_units else []
+    return (
+        f"ViRMEn behavior with Neuropixels {' and '.join(parts)}. "
+        "The brain locations of the electrodes are not recorded."
+    )
+
+
 def convert_sources(
-    sources: Sources, output: Path, *, metadata: dict, session_date: date | None
+    sources: Sources,
+    output: Path,
+    *,
+    metadata: dict,
+    session_date: date | None,
+    subject_id: str | None = None,
 ) -> float:
     """Write to a temporary file on the destination filesystem, then publish atomically."""
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -509,6 +552,8 @@ def convert_sources(
             from tank_lab_to_nwb.virmen.convert import convert_log  # type: ignore[ty:import-not-found]  # NWB extra.
 
             convert_log(sources.behavior, file, metadata=metadata)
+        if subject_id is not None:
+            set_subject_id(file, subject_id)
         size_gb = file.stat().st_size / (1024**3)
         file.replace(output)
     return size_gb

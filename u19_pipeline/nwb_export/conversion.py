@@ -18,6 +18,11 @@ import os
 import re
 from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from u19_pipeline.nwb_export.config import DEFAULT_INSTITUTION
+
+LAB_TIME_ZONE = ZoneInfo("America/New_York")
 
 log = logging.getLogger(__name__)
 
@@ -411,52 +416,67 @@ def build_source_data(
 # ──────────────────────────────────────────────────────────────────────────────
 
 
+def _person(full_name: str | None) -> list[str]:
+    """A name as NWB wants it, "Last, First"; nothing for a lone first name or no name."""
+    name = (full_name or "").strip()
+    if "," in name:
+        return [name]
+    first, _, last = name.rpartition(" ")
+    return [f"{last}, {first}"] if first else []
+
+
 def query_metadata(session_key: dict) -> dict:
     """
-    Pull experimenter, subject sex/DoB and sync timestamps from DataJoint.
+    Pull what the lab's tables know about the subject and its owner from DataJoint.
 
-    Returns a dict with keys: experimenter, subject_sex, subject_dob,
-    sync_timestamps (may be None if not found).
+    Returns a dict with keys: experimenter, lab, subject_sex, subject_dob, species,
+    strain, line, sync_timestamps. A value the tables don't have is None (or an empty
+    list of experimenters); nothing is guessed.
     """
     import datajoint as dj
 
     result: dict = {
         "experimenter": [],
+        "lab": None,
         "subject_sex": "U",
         "subject_dob": None,
+        "species": None,
+        "strain": None,
+        "line": None,
         "sync_timestamps": None,
     }
 
+    def rows(table, **key) -> list[dict]:
+        return (table() & key).fetch(as_dict=True)
+
     try:
-        subject = dj.create_virtual_module(
-            "subject", dj.config["custom"]["database.prefix"] + "subject"
-        )
-        lab = dj.create_virtual_module(
-            "lab", dj.config["custom"]["database.prefix"] + "lab"
-        )
-
-        subject_fullname = session_key["subject_fullname"]
-        sub_info = (
-            subject.Subject() * lab.User() & {"subject_fullname": subject_fullname}
-        ).fetch1()
-
-        owner_full = sub_info.get("full_name", sub_info.get("user_id", ""))
-        if " " in owner_full:
-            parts = owner_full.rsplit(" ", 1)
-            result["experimenter"].append(f"{parts[-1]}, {parts[0]}")
-        else:
-            result["experimenter"].append(owner_full)
+        prefix = dj.config["custom"]["database.prefix"]
+        subject = dj.create_virtual_module("subject", prefix + "subject")
+        lab = dj.create_virtual_module("lab", prefix + "lab")
+        [info] = rows(subject.Subject, subject_fullname=session_key["subject_fullname"])
 
         sex_map = {"Male": "M", "Female": "F", "Unknown": "U", "m": "M", "f": "F"}
-        result["subject_sex"] = sex_map.get(str(sub_info.get("sex", "U")), "U")
-
-        dob = sub_info.get("dob")
+        result["subject_sex"] = sex_map.get(str(info.get("sex", "U")), "U")
+        dob = info.get("dob")
         if dob is not None:
             result["subject_dob"] = (
                 datetime.combine(dob, datetime.min.time())
                 if hasattr(dob, "year")
                 else dob
             )
+        # "Unknown" is a row of the Line table.
+        if info.get("line") not in (None, "", "Unknown"):
+            for line in rows(subject.Line, line=info["line"]):
+                result["line"] = line["line"]
+                result["species"] = line["binomial"]
+                result["strain"] = line["strain_name"]
+
+        for owner in rows(lab.User, user_id=info["user_id"]):
+            result["experimenter"] = _person(owner["full_name"])
+        for member in rows(lab.UserLab, user_id=info["user_id"]):
+            for row in rows(lab.Lab, lab=member["lab"]):
+                if row["pi_name"]:
+                    result["lab"] = f"{row['pi_name']} lab"
 
     except Exception as exc:
         log.warning(f"Could not query all metadata from DB: {exc}")
@@ -484,30 +504,48 @@ def query_metadata(session_key: dict) -> dict:
 # ──────────────────────────────────────────────────────────────────────────────
 
 
-def converter_metadata(metadata: dict) -> dict:
+def export_metadata(description: str) -> dict:
+    """What every file says: the institution, and what kind of data it has."""
+    return {
+        "institution": os.environ.get("NWB_INSTITUTION") or DEFAULT_INSTITUTION,
+        "experiment_description": description,
+    }
+
+
+def converter_metadata(
+    metadata: dict, description: str = "ViRMEn behavior with two-photon imaging."
+) -> dict:
     """
     The DB metadata from :func:`query_metadata` in the form the converter's
     ``convert_session`` / ``convert_suite2p`` take (top-level NWBFile fields
     and a whole ``subject`` dict). Only what the DB knows is set; the rest keeps
-    the converter's placeholders.
+    the converter's placeholders, which stop an upload to the public archive.
     """
-    from zoneinfo import ZoneInfo
-
-    out: dict = {}
+    out = export_metadata(description)
     if metadata.get("experimenter"):
         out["experimenter"] = list(metadata["experimenter"])
-    subject = {"species": "Mus musculus", "sex": metadata.get("subject_sex") or "U"}
+    if metadata.get("lab"):
+        out["lab"] = metadata["lab"]
+    subject = {
+        "species": metadata.get("species") or "Mus musculus",
+        "sex": metadata.get("subject_sex") or "U",
+    }
+    known = ["Sex"]
     dob = metadata.get("subject_dob")
     if dob is not None:
         subject["date_of_birth"] = (
-            dob if dob.tzinfo else dob.replace(tzinfo=ZoneInfo("America/New_York"))
+            dob if dob.tzinfo else dob.replace(tzinfo=LAB_TIME_ZONE)
         )
-        subject["description"] = "Sex and date of birth from the U19 subject table."
+        known.append("date of birth")
     else:
         subject["age"] = "P90D"
-        subject["description"] = (
-            "Sex from the U19 subject table. PLACEHOLDER: age is not a real value."
-        )
+    if metadata.get("line"):
+        subject.update(genotype=metadata["line"], strain=metadata["strain"])
+        known.append("line")
+    listed = " and ".join(filter(None, [", ".join(known[:-1]), known[-1]]))
+    subject["description"] = f"{listed} from the U19 subject table."
+    if dob is None:
+        subject["description"] += " PLACEHOLDER: age is not a real value."
     out["subject"] = subject
     return out
 

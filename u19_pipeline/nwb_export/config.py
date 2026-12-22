@@ -39,6 +39,13 @@ Must be in the range (0, 1].
 """
 
 # ---------------------------------------------------------------------------
+# Who made the data
+# ---------------------------------------------------------------------------
+
+DEFAULT_INSTITUTION: str = "Princeton University"
+"""The institution in every file, unless NWB_INSTITUTION in the environment names another."""
+
+# ---------------------------------------------------------------------------
 # Log retention  (SC-009)
 # ---------------------------------------------------------------------------
 

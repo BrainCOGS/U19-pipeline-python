@@ -22,12 +22,15 @@ from u19_pipeline import acquisition, nwb_production
 from u19_pipeline.nwb_export.conversion import with_imaging_modality
 from u19_pipeline.nwb_export.dandi.instance import SERVERS
 from u19_pipeline.nwb_export.dandi.upload_client import sha256_of
+from u19_pipeline.nwb_export.details import details_metadata, read_details
 from u19_pipeline.nwb_export.old_jobs import EXPLICIT_INPUTS, lab_path, request_for_job
 from u19_pipeline.nwb_export.reservation import reserve_queue_pass
-from u19_pipeline.nwb_export.review_notes import review_notes
+from u19_pipeline.nwb_export.review_notes import check_settled, review_notes
+from u19_pipeline.nwb_export.source_checks import source_notes
 from u19_pipeline.nwb_export.source_request import (
     DATA_ROOT,
     convert_sources,
+    describe_contents,
     job_output,
     resolve_sources,
     session_matches,
@@ -252,6 +255,17 @@ def _validate_registered_source(job: dict, request: dict) -> dict | None:
     return key
 
 
+def _registered_session(job: dict) -> dict | None:
+    """The job's session with its subject's nickname; None for hand-picked sources."""
+    from u19_pipeline import subject
+
+    session = {field: job.get(field) for field in acquisition.Session().primary_key}
+    if any(value is None for value in session.values()):
+        return None
+    animal = subject.Subject & {"subject_fullname": session["subject_fullname"]}
+    return {**session, "subject_nickname": animal.fetch1("subject_nickname")}
+
+
 class NwbExportHandler:
     """Handler for NWB export job processing pipeline."""
 
@@ -437,6 +451,7 @@ class NwbExportHandler:
             if request is not None:
                 _job_output(job)
                 resolve_sources(request)
+                read_details(request)
                 _validate_registered_source(job, request)
                 return True, error_info
 
@@ -546,12 +561,19 @@ class NwbExportHandler:
                 )
 
                 paths = resolve_sources(request)
+                details = read_details(request)
                 key = _validate_registered_source(job, request)
+                contents = describe_contents(paths)
                 size_gb = convert_sources(
                     paths,
                     _job_output(job),
-                    metadata=converter_metadata(query_metadata(key)) if key else {},
+                    metadata=(
+                        converter_metadata(query_metadata(key), contents)
+                        if key
+                        else details_metadata(details, contents)
+                    ),
                     session_date=key["session_date"] if key else None,
+                    subject_id=details.get("subject", {}).get("subject_id"),
                 )
                 nwb_production.NwbExportJob().update1(
                     {"nwb_job_id": job["nwb_job_id"], "actual_file_size_gb": size_gb}
@@ -699,7 +721,12 @@ class NwbExportHandler:
                     )
 
             if hdf5_ok:
-                report_messages = [*review_notes(output_path), *report_messages]
+                notes = review_notes(output_path)
+                if source_job:
+                    notes += source_notes(
+                        output_path, job["source_request"], _registered_session(job)
+                    )
+                report_messages = [*notes, *report_messages]
 
             validation_passed = hdf5_ok and errors_count == 0
 
@@ -807,6 +834,9 @@ class NwbExportHandler:
                 if _source_request(job) is not None
                 else _find_old_output(job)
             )
+
+            if not server.sandbox:
+                check_settled(output_path)
 
             print(
                 f"Uploading job {job['nwb_job_id']} to {server.name} dandiset {dandiset_id}..."
