@@ -13,6 +13,7 @@ Do steps 1 to 6 with the test database (`u19_test_`) first, then with production
 - A host that can read `/mnt/cup/braininit/Data` and write
   `/mnt/cup/braininit/Data/Processed/NWB`. Exports stay there until someone deletes
   them. A raw ephys export is about as large as its AP and LF files, before compression.
+  Exports of sorted units or Suite2p results without raw data are far smaller.
 - `uv` on `u19prod`'s `PATH`. The worker has its own environment
   (`~/uv_envs/nwb_export`), because the `nwb` and `pipeline` extras conflict.
 - One encryption key for saved DANDI keys, the same for the website and the worker.
@@ -40,8 +41,8 @@ Do steps 1 to 6 with the test database (`u19_test_`) first, then with production
    ```python
    nwb_production.active_jobs() - {"status_id": 3}
    ```
-4. **Deploy the worker.** Merge this repository first, because an older worker ignores the
-   newer request fields. As `u19prod`:
+4. **Deploy the worker.** Merge this repository first, because an older worker refuses the
+   newer requests (version 3). As `u19prod`:
 
    ```sh
    mkdir -p ~/.config/u19 ~/flock_dir ~/log
@@ -74,7 +75,9 @@ Do steps 1 to 6 with the test database (`u19_test_`) first, then with production
 - On **NWB Export**, queue a small behavior-only session of your own. After the next cron
   run, **NWB Export Jobs** shows it as "Ready for review (3)", and the file exists at the
   path shown.
-- Do the same with one imaging and one ephys session.
+- Do the same with one imaging and one ephys session. To keep the files small, choose
+  sorted units without raw data, and Suite2p results.
+- The job's page lists the messages from the file check.
 - `~/log/cronlog_nwb_export` has no traceback, and
   `nwb_production.schema.jobs` is empty between runs.
 - On the test database, leave `dandi_instance` unset and upload one file to a sandbox
@@ -86,5 +89,6 @@ Do steps 1 to 6 with the test database (`u19_test_`) first, then with production
 2. Comment out the cron line. A running conversion can finish, or be killed: the next
    run clears its reservation, and its job continues from its last status.
 3. If needed, redeploy the previous website and worker. The upgrade's new columns are
-   optional, so the older code can run on the upgraded tables. It dropped the session
+   optional, so the older code can run on the upgraded tables. An older worker fails jobs that
+   were queued with version 3; rerun them once the newer one is back. The upgrade dropped the session
    foreign key; only the backup restores that, without any jobs added since.

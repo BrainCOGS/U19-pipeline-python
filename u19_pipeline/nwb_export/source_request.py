@@ -11,6 +11,14 @@ from typing import NamedTuple
 DATA_ROOT = Path("/mnt/cup/braininit/Data")
 TIFF_SUFFIXES = {".tif", ".tiff"}
 MODALITIES = {"imaging", "electrophysiology"}
+RAW_BANDS = ("ap", "lf")
+# The NWB Export Jobs page looks for this text to offer the "stopped early" rerun.
+INCOMPLETE_IMAGING = "Imaging looks incomplete: "
+INCOMPLETE_HINT = ". Pass allow_incomplete to convert what's here anyway."
+STOPPED_EARLY_NOTE = (
+    "The person who requested this export confirmed that the imaging acquisition was "
+    "stopped early. The files alone could not show it: {reason}"
+)
 
 
 class Sources(NamedTuple):
@@ -22,6 +30,12 @@ class Sources(NamedTuple):
     # analog inputs, and the analog input with the laser command gate.
     behavior_lines: dict | None = None
     laser_channel: int | None = None
+    # What to write: SpikeGLX bands, or ("tiff",) for ScanImage pixels.
+    raw: tuple[str, ...] = ()
+    sorted_units: dict[str, Path] = {}
+    suite2p: Path | None = None
+    # The user's word that TIFFs which look incomplete are the whole acquisition.
+    stopped_early: bool = False
 
 
 def _under_root(value: object, root: Path) -> Path:
@@ -80,8 +94,69 @@ def _ephys_channels(selected: dict) -> tuple[dict | None, int | None]:
     return lines, laser
 
 
+def _raw_choice(selected: dict) -> tuple[str, ...]:
+    """The raw data to write. Requests before version 3 don't say, and mean all of it."""
+    imaging = selected["modality"] == "imaging"
+    raw = selected.get("raw", True if imaging else list(RAW_BANDS))
+    if imaging and type(raw) is bool:
+        return ("tiff",) if raw else ()
+    if not imaging and isinstance(raw, list) and all(band in RAW_BANDS for band in raw):
+        return tuple(band for band in RAW_BANDS if band in raw)
+    raise ValueError("The choice of raw data in this export request is not valid.")
+
+
+def _processed_folder(value: object, root: Path) -> Path:
+    folder = _under_root(value, root)
+    if folder == root or not folder.is_dir():
+        raise ValueError("Choose a folder of processed results.")
+    _check_recording_tree(folder, root)
+    return folder
+
+
+def _sorted_units(selected: dict, root: Path) -> dict[str, Path]:
+    chosen = selected.get("sorted")
+    if chosen is None:
+        return {}
+    if (
+        not isinstance(chosen, dict)
+        or not chosen
+        or not all(re.fullmatch(r"imec\d+", str(probe)) for probe in chosen)
+    ):
+        raise ValueError("Name one sorter folder for each sorted probe (imec0, ...).")
+    folders = {}
+    for probe, value in chosen.items():
+        folder = _processed_folder(value, root)
+        if not (folder / "spike_times.npy").is_file():
+            found = [path.parent for path in folder.glob("*/spike_times.npy")]
+            if len(found) != 1:
+                problem = "holds several sortings" if found else "has no sorting"
+                raise ValueError(
+                    f"The {probe} folder {problem}. Choose the folder with spike_times.npy."
+                )
+            [folder] = found
+        # The converter also reads bombcell results from the folders beside it.
+        for sibling in folder.parent.glob("bombcell*"):
+            if _under_root(sibling, root).is_dir():
+                _check_recording_tree(sibling, root)
+        folders[probe] = folder
+    return folders
+
+
+def _suite2p_folder(selected: dict, root: Path) -> Path | None:
+    if selected.get("suite2p") is None:
+        return None
+    folder = _processed_folder(selected["suite2p"], root)
+    for pattern in ("plane0", "suite2p/plane0", "*/suite2p/plane0", "*/plane0"):
+        found = [path.parent for path in folder.glob(pattern) if path.is_dir()]
+        if len(found) == 1:
+            return found[0]
+        if found:
+            raise ValueError("The folder holds several Suite2p outputs. Choose one.")
+    raise ValueError("The Suite2p folder has no plane0 folder.")
+
+
 def resolve_sources(request: dict, *, root: Path = DATA_ROOT) -> Sources:
-    if request.get("version") not in (1, 2) or request.get("source") not in {
+    if request.get("version") not in (1, 2, 3) or request.get("source") not in {
         "registered_session",
         "manual_paths",
     }:
@@ -102,12 +177,38 @@ def resolve_sources(request: dict, *, root: Path = DATA_ROOT) -> Sources:
     if recording.is_dir():
         _check_recording_tree(recording, root)
     behavior_lines, laser_channel = _ephys_channels(selected)
+    raw = _raw_choice(selected)
+    stopped_early = selected.get("stopped_early", False)
+    if type(stopped_early) is not bool:
+        raise ValueError("Confirm that the acquisition was stopped early with true.")
+    sorted_units = _sorted_units(selected, root) if modality != "imaging" else {}
+    suite2p = _suite2p_folder(selected, root) if modality == "imaging" else None
+    if not (raw or sorted_units or suite2p):
+        raise ValueError("Choose raw data, processed results, or both.")
     if modality == "electrophysiology":
         if not recording.is_dir():
             raise ValueError("Choose a SpikeGLX recording folder.")
-        return Sources(behavior, modality, recording, [], behavior_lines, laser_channel)
+        if stopped_early or selected.get("suite2p") is not None:
+            raise ValueError(
+                "Only imaging recordings have Suite2p output or can be "
+                "confirmed as stopped early."
+            )
+        return Sources(
+            behavior,
+            modality,
+            recording,
+            [],
+            behavior_lines,
+            laser_channel,
+            raw,
+            sorted_units,
+        )
     if behavior_lines or laser_channel is not None:
         raise ValueError("Only SpikeGLX recordings have analog input channels.")
+    if selected.get("sorted") is not None:
+        raise ValueError("Only SpikeGLX recordings have sorter folders.")
+    if raw and suite2p:
+        raise ValueError("Raw imaging and Suite2p results are separate exports.")
 
     if recording.is_file():
         tiffs = [recording] if recording.suffix.lower() in TIFF_SUFFIXES else []
@@ -128,7 +229,15 @@ def resolve_sources(request: dict, *, root: Path = DATA_ROOT) -> Sources:
             )
     if not tiffs:
         raise ValueError("The selected imaging source contains no ScanImage TIFFs.")
-    return Sources(behavior, modality, recording, tiffs)
+    return Sources(
+        behavior,
+        modality,
+        recording,
+        tiffs,
+        raw=raw,
+        suite2p=suite2p,
+        stopped_early=stopped_early,
+    )
 
 
 def session_matches(snapshot: object, key: dict) -> bool:
@@ -174,30 +283,102 @@ def _ensure_disk_space(output: Path, inputs) -> None:
         )
 
 
-def _convert_raw_ephys(
+def check_sorted_probes(
+    folders: dict[str, Path], probes: list[str], raw: tuple[str, ...] = ()
+) -> None:
+    """Refuse a sorting of another probe.
+
+    The converter compares channel positions and sample counts, which two probes of
+    one recording can share. The folder's path and the file the sorter read name the
+    probe (``..._imec0``, ``....imec0.ap.bin``).
+    """
+    from tank_lab_to_nwb.ephys.sorting import identify_sorter  # type: ignore[ty:import-not-found]  # NWB extra.
+
+    for probe, folder in folders.items():
+        if probe not in probes:
+            raise ValueError(
+                f"The recording has no {probe}; it has {', '.join(probes)}."
+            )
+        # The last probe in each path is the closest to the data.
+        named = {
+            found[-1]
+            for path in (str(folder), str(identify_sorter(folder)[3]))
+            if (found := re.findall(r"imec\d+", path))
+        }
+        if named - {probe}:
+            raise ValueError(
+                f"The sorting chosen for {probe} is of {', '.join(sorted(named - {probe}))}."
+            )
+        if not named and len(probes) > 1:
+            raise ValueError(
+                f"Nothing in the sorting chosen for {probe} says which probe it is of."
+            )
+    if folders and raw and set(folders) != set(probes):
+        raise ValueError(
+            "Raw data with sorted units needs a sorting for every probe "
+            f"({', '.join(probes)}). Add the missing ones, or leave out raw data."
+        )
+
+
+def _convert_ephys(
     sources: Sources, output: Path, metadata: dict, session_date: date | None
 ) -> None:
+    from tank_lab_to_nwb.ephys.companions import companions_of  # type: ignore[ty:import-not-found]  # NWB extra.
+    from tank_lab_to_nwb.ephys.convert_session import convert_to_file  # type: ignore[ty:import-not-found]  # NWB extra.
+    from tank_lab_to_nwb.ephys.spikeglx_layout import find_recording  # type: ignore[ty:import-not-found]  # NWB extra.
+
+    raw = find_recording(sources.recording)
+    if not raw.probes:
+        raise ValueError("The SpikeGLX run has no AP probe files.")
+    streams = [
+        stream.bin_path
+        for probe in raw.probes
+        for band, stream in (("ap", probe.ap), ("lf", probe.lf))
+        if stream and band in sources.raw
+    ]
+    if sources.raw and not streams:
+        raise ValueError("The SpikeGLX run has no LF files. Include the AP data.")
+    spikes = [
+        path
+        for folder in sources.sorted_units.values()
+        for path in folder.glob("spike_*.npy")
+    ]
+    _ensure_disk_space(output, [*streams, *spikes])
+    if not sources.sorted_units:
+        _convert_raw_ephys(sources, raw, output, metadata, session_date)
+        return
+    check_sorted_probes(
+        sources.sorted_units, [probe.device for probe in raw.probes], sources.raw
+    )
+    convert_to_file(
+        sources.behavior,
+        raw.folder,
+        output,
+        sources.sorted_units,
+        session_date=session_date,
+        metadata=metadata,
+        raw_bands=sources.raw,
+        behavior_lines=sources.behavior_lines,
+        companions=(
+            None
+            if sources.laser_channel is None
+            else companions_of(laser_channel=sources.laser_channel)
+        ),
+    )
+
+
+def _convert_raw_ephys(
+    sources: Sources, raw, output: Path, metadata: dict, session_date: date | None
+) -> None:
+    """Raw data without units; ``convert_to_file`` writes only the sorted probes."""
     from pynwb import NWBHDF5IO  # type: ignore[ty:import-not-found]  # NWB extra.
     from tank_lab_to_nwb.ephys.companions import add_companions, companions_of  # type: ignore[ty:import-not-found]  # NWB extra.
     from tank_lab_to_nwb.ephys.probe import add_probe_electrodes  # type: ignore[ty:import-not-found]  # NWB extra.
     from tank_lab_to_nwb.ephys.raw import add_raw_ephys, verify_raw_ephys  # type: ignore[ty:import-not-found]  # NWB extra.
     from tank_lab_to_nwb.ephys.session import build_session_sync  # type: ignore[ty:import-not-found]  # NWB extra.
-    from tank_lab_to_nwb.ephys.spikeglx_layout import find_recording  # type: ignore[ty:import-not-found]  # NWB extra.
     from tank_lab_to_nwb.virmen.convert import build_nwbfile  # type: ignore[ty:import-not-found]  # NWB extra.
     from tank_lab_to_nwb.virmen.verify import verify_round_trip  # type: ignore[ty:import-not-found]  # NWB extra.
 
-    raw = find_recording(sources.recording)
-    if not raw.probes:
-        raise ValueError("The SpikeGLX run has no AP probe files.")
-    _ensure_disk_space(
-        output,
-        (
-            stream.bin_path
-            for probe in raw.probes
-            for stream in (probe.ap, probe.lf)
-            if stream
-        ),
-    )
     sync = build_session_sync(
         raw.folder,
         sources.behavior,
@@ -211,7 +392,7 @@ def _convert_raw_ephys(
     }
     if not electrodes:
         raise ValueError("No SpikeGLX probes could be aligned to the behavior log.")
-    options = {"raw_folder": raw.folder, "bands": ("ap", "lf")}
+    options = {"raw_folder": raw.folder, "bands": sources.raw}
     add_raw_ephys(nwbfile, sync, electrodes, **options)
     if sources.laser_channel is not None:
         add_companions(
@@ -221,6 +402,45 @@ def _convert_raw_ephys(
         io.write(nwbfile)
     verify_round_trip(sync.session, output)
     verify_raw_ephys(output, sync, electrodes, **options)
+
+
+def _convert_imaging(sources: Sources, output: Path, metadata: dict) -> None:
+    from tank_lab_to_nwb.imaging.scanimage import ScanImageError  # type: ignore[ty:import-not-found]  # NWB extra.
+
+    try:
+        prepared = _run_imaging_converter(sources, output, metadata)
+    except ScanImageError as error:
+        reason, hint, _ = str(error).partition(INCOMPLETE_HINT)
+        if not hint:
+            raise
+        raise ValueError(INCOMPLETE_IMAGING + reason) from error
+    state, _, reason = prepared.acquisition.completeness.partition(": ")
+    if sources.stopped_early and state == "not confirmed":
+        import h5py
+
+        # The converter takes no notes from callers, but may have written its own.
+        with h5py.File(output, "a") as file:
+            general = file["general"]
+            notes = [STOPPED_EARLY_NOTE.format(reason=reason)]
+            if "notes" in general:
+                notes.insert(0, general["notes"].asstr()[()])
+                del general["notes"]
+            general["notes"] = "\n".join(notes)
+
+
+def _run_imaging_converter(sources: Sources, output: Path, metadata: dict):
+    options = {"metadata": metadata, "allow_incomplete": sources.stopped_early}
+    if sources.suite2p is None:
+        from tank_lab_to_nwb.imaging.convert import convert_session  # type: ignore[ty:import-not-found]  # NWB extra.
+
+        _ensure_disk_space(output, sources.tiffs)
+        return convert_session(sources.behavior, sources.tiffs, output, **options)
+    from tank_lab_to_nwb.imaging.suite2p import convert_suite2p  # type: ignore[ty:import-not-found]  # NWB extra.
+
+    _ensure_disk_space(output, sources.suite2p.glob("plane*/*.npy"))
+    return convert_suite2p(
+        sources.behavior, sources.tiffs, sources.suite2p, output, **options
+    )
 
 
 def convert_sources(
@@ -233,12 +453,9 @@ def convert_sources(
     with TemporaryDirectory(prefix=".nwb-", dir=output.parent) as draft:
         file = Path(draft) / output.name
         if sources.modality == "imaging":
-            from tank_lab_to_nwb.imaging.convert import convert_session  # type: ignore[ty:import-not-found]  # NWB extra.
-
-            _ensure_disk_space(file, sources.tiffs)
-            convert_session(sources.behavior, sources.tiffs, file, metadata=metadata)
+            _convert_imaging(sources, file, metadata)
         elif sources.modality == "electrophysiology":
-            _convert_raw_ephys(sources, file, metadata, session_date)
+            _convert_ephys(sources, file, metadata, session_date)
         else:
             from tank_lab_to_nwb.virmen.convert import convert_log  # type: ignore[ty:import-not-found]  # NWB extra.
 

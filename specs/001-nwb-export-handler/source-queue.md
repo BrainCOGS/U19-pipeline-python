@@ -48,7 +48,7 @@ The full checklist, with the flags and how to roll back, is
 New jobs write to `Processed/NWB/<queue_schema>/<nwb_job_id>.nwb`. The schema
 directory keeps test and production job IDs separate on the shared mount.
 Jobs queued with the version-1 snapshot keep their existing UUID filenames. `source_request` holds
-a version-2 dictionary for new jobs with `source`,
+a version-3 dictionary for new jobs with `source`,
 `behavior_path`, and optional `recording` (`modality`, `path`, optional
 `recording_id`). Registered jobs store the session key in the request and job
 columns. Manual jobs leave all three session columns null. The worker rechecks
@@ -66,6 +66,40 @@ page asks for both; the converter can't detect either. The worker checks input s
 against available space and publishes the file after the converter completes.
 Existing queue clients can continue submitting session-based jobs. The source
 picker schedules local NWB outputs.
+
+### What to export from the recording
+
+These fields of `recording` say what goes in the file. Requests of versions 1 and 2 have
+none of them, and still export all raw data.
+
+| Field | Meaning |
+|---|---|
+| `raw` | Electrophysiology: the bands to write, any of `["ap", "lf"]`. Imaging: `true` or `false`. Missing means all raw data. |
+| `sorted` | Electrophysiology: one sorter folder per probe, `{"imec0": "<folder>"}`. The folder holds `spike_times.npy`, or has one child that does. Units go through the converter's `convert_to_file`, with the labels of a `bombcell*` folder beside the sorting. |
+| `suite2p` | Imaging: one Suite2p output folder, through the converter's `convert_suite2p`. The TIFFs are still read, for the frame times. |
+| `stopped_early` | Imaging: the user confirmed that TIFFs which look incomplete are the whole acquisition. Set only by a rerun, see below. |
+
+A request needs raw data, processed results, or both, with these limits:
+
+- Raw data with sorted units needs a sorting for every probe, because the converter
+  writes raw data only for the sorted probes.
+- Raw imaging and Suite2p results are separate files, so they are separate jobs.
+
+The page lists the folders of the recording's `recording_process.Processing` jobs that
+hold results, with job ID and date. It never preselects one; a user can also give another
+folder. The worker checks every folder again: it must be under `Data`, without linked
+subfolders. A sorting is refused if its path, or the file its sorter read, names another
+probe, or if nothing names a probe and the recording has several. The converter then
+compares channel positions and sample count. For Suite2p it compares the frame count,
+the file list and sample pixels.
+
+### Imaging that looks incomplete
+
+When the last TIFF is full and the header asked for more volumes, nothing shows whether
+files are missing. The worker fails the job with an error that starts with
+`Imaging looks incomplete:`. The jobs page shows the reason, and **Rerun job** offers the
+confirmation "The acquisition was stopped early, and these are all of its files." That
+sets `stopped_early`, and the job log and the file's `notes` record it.
 
 ## DANDI upload
 
@@ -103,7 +137,8 @@ The converter can do more than the queue asks of it:
 
 | Not exported | Why, and what it needs |
 |---|---|
-| Sorted units | Someone has to choose which sorting is final for each probe. Then the request can carry one sorter folder per probe, and the worker can call the converter's `convert_to_file`. |
 | Recordings that stop during the last trial | The converter refuses a trial whose iterations have no time. It needs a rule for cropping that trial, and the file must say it was cropped. |
 | GLM-HMM states, laser TTL checks, photostimulation | These read analysis files that each lab member keeps in their own format. Convert these sessions with the converter's command line. |
-| Suite2p output | The queue exports raw TIFFs. Suite2p needs a choice of run, as sorted units do. |
+| Suite2p output split over several folders | Mesoscope recordings have one folder per field of view, and a request carries one folder. The converter accepts several, so the request can become a list. |
+| Raw data of all probes with units of some | The converter writes raw data only for sorted probes. Export the units and the raw data as two jobs. |
+| A choice of bombcell folder | The converter refuses a sorting with several `bombcell*` folders beside it. |
