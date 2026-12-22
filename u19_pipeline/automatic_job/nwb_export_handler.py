@@ -574,6 +574,7 @@ class NwbExportHandler:
                     ),
                     session_date=key["session_date"] if key else None,
                     subject_id=details.get("subject", {}).get("subject_id"),
+                    imaging=details.get("imaging"),
                 )
                 nwb_production.NwbExportJob().update1(
                     {"nwb_job_id": job["nwb_job_id"], "actual_file_size_gb": size_gb}

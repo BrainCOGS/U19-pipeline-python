@@ -1,10 +1,11 @@
 """What the person who hand-picks sources says about the file: who, where and which animal.
 
-A registered session gets this from the database (``conversion.query_metadata``). Nothing
-here is required. What is missing keeps the converter's placeholder, which only stops an
+A registered session gets this from the database (``conversion.query_metadata``), except
+the imaging details, which no table holds completely. Nothing here is required. What is missing keeps the converter's placeholder, which only stops an
 upload to the public archive.
 """
 
+import math
 import re
 from datetime import date, datetime
 from pathlib import Path
@@ -13,6 +14,12 @@ from u19_pipeline.nwb_export.conversion import LAB_TIME_ZONE, export_metadata
 
 SEXES = {"M", "F", "O", "U"}
 SUBJECT_TEXT = ("subject_id", "genotype", "strain")
+# NWB's names of the imaging details, and what the website calls them.
+IMAGING_TEXT = {"indicator": "indicator", "location": "imaged area"}
+WAVELENGTHS = {
+    "excitation_lambda": "excitation wavelength",
+    "emission_lambda": "emission wavelength",
+}
 
 
 def _is_text(value: object) -> bool:
@@ -27,13 +34,38 @@ def _is_date(value: object) -> bool:
     return True
 
 
+def _is_wavelength(value: object) -> bool:
+    """A number of nanometers."""
+    return (
+        isinstance(value, int | float)
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        and 300 <= value <= 2000
+    )
+
+
+def _imaging_problem(imaging: object) -> str | None:
+    if not isinstance(imaging, dict) or set(imaging) - {*IMAGING_TEXT, *WAVELENGTHS}:
+        return "the imaging details have unknown fields"
+    for name, label in IMAGING_TEXT.items():
+        if name in imaging and not _is_text(imaging[name]):
+            return f"the {label} is empty or too long"
+    for name, label in WAVELENGTHS.items():
+        if name in imaging and not _is_wavelength(imaging[name]):
+            return f"the {label} is a number of nanometers, from 300 to 2000"
+    return None
+
+
 def _problem(details: object) -> str | None:
     if not isinstance(details, dict) or set(details) - {
         "experimenter",
         "lab",
         "subject",
+        "imaging",
     }:
-        return "name the experimenter, the lab and the subject only"
+        return "name the experimenter, the lab, the subject and the imaging only"
+    if problem := _imaging_problem(details.get("imaging", {})):
+        return problem
     names = details.get("experimenter", ["Last, First"])
     if (
         not isinstance(names, list)
@@ -69,13 +101,16 @@ def read_details(request: dict) -> dict:
     details = request.get("details")
     if details is None:
         return {}
-    if request.get("source") != "manual_paths":
-        raise ValueError(
-            "Only hand-picked exports have details; registered sessions use the "
-            "database."
-        )
     if problem := _problem(details):
         raise ValueError(f"The details of this export are not valid: {problem}.")
+    if request.get("source") != "manual_paths" and set(details) - {"imaging"}:
+        raise ValueError(
+            "Only hand-picked exports have these details; registered sessions use the "
+            "database."
+        )
+    modality = (request.get("recording") or {}).get("modality")
+    if "imaging" in details and modality != "imaging":
+        raise ValueError("Only imaging exports have imaging details.")
     return details
 
 
@@ -111,3 +146,43 @@ def set_subject_id(path: Path, subject_id: str) -> None:
 
     with h5py.File(path, "a") as file:
         file["general/subject/subject_id"][()] = subject_id
+
+
+def _listed(names: list[str]) -> str:
+    return " and ".join(filter(None, [", ".join(names[:-1]), names[-1]]))
+
+
+def set_imaging_details(path: Path, imaging: dict) -> None:
+    """Put the given indicator, area and wavelengths in every imaging plane.
+
+    The converter only writes placeholders for them. Each plane's description says who
+    gave the values, and names those that are still missing.
+    """
+    if not imaging:
+        return
+    import h5py
+
+    labels = {**IMAGING_TEXT, **WAVELENGTHS}
+    given = _listed([label for name, label in labels.items() if name in imaging])
+    # A missing indicator keeps the placeholder in its own field.
+    missing = [
+        label
+        for name, label in labels.items()
+        if name not in imaging and name != "indicator"
+    ]
+    note = f"From the person who requested this export: {given}."
+    if missing:
+        note += f" PLACEHOLDER: no value for the {_listed(missing)}."
+    with h5py.File(path, "a") as file:
+        for plane in file["general/optophysiology"].values():
+            if plane.attrs.get("neurodata_type") != "ImagingPlane":
+                continue
+            known = plane["description"].asstr()[()].partition(" PLACEHOLDER: ")[0]
+            plane["description"][()] = f"{known} {note}"
+            for name in ("indicator", "location", "excitation_lambda"):
+                if name in imaging:
+                    plane[name][()] = imaging[name]
+            for channel in plane.values():
+                kind = channel.attrs.get("neurodata_type")
+                if kind == "OpticalChannel" and "emission_lambda" in imaging:
+                    channel["emission_lambda"][()] = imaging["emission_lambda"]

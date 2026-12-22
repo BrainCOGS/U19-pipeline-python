@@ -54,6 +54,15 @@ def _placeholders(file) -> list[tuple[str, str]]:
     return found
 
 
+def _short_name(message: str) -> str:
+    """The field of a placeholder; for a description, also what it says is missing."""
+    name, _, text = message.partition(": ")
+    missing = text.partition("PLACEHOLDER: ")[2].rstrip(".")
+    if name.endswith("/description") and missing:
+        return f"{name} ({missing})"
+    return name
+
+
 def unsettled_values(path: Path) -> list[str]:
     """What has to be real or confirmed before the file is public, by short names."""
     import h5py
@@ -64,7 +73,7 @@ def unsettled_values(path: Path) -> list[str]:
             for importance, message in _corrections(file)
             if importance == TO_CONFIRM
         ]
-        names = [message.partition(": ")[0] for _, message in _placeholders(file)]
+        names = [_short_name(message) for _, message in _placeholders(file)]
     # One name for all imaging planes.
     names = [
         re.sub(r"(ImagingPlane|OpticalChannel)[^/]*", r"\1*", name) for name in names

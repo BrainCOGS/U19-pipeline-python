@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import NamedTuple
 
-from u19_pipeline.nwb_export.details import set_subject_id
+from u19_pipeline.nwb_export.details import set_imaging_details, set_subject_id
 from u19_pipeline.nwb_export.source_checks import read_meta
 
 DATA_ROOT = Path("/mnt/cup/braininit/Data")
@@ -533,6 +533,7 @@ def convert_sources(
     metadata: dict,
     session_date: date | None,
     subject_id: str | None = None,
+    imaging: dict | None = None,
 ) -> float:
     """Write to a temporary file on the destination filesystem, then publish atomically."""
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -546,6 +547,7 @@ def convert_sources(
         file = Path(draft) / output.name
         if sources.modality == "imaging":
             _convert_imaging(sources, file, metadata)
+            set_imaging_details(file, imaging or {})
         elif sources.modality == "electrophysiology":
             _convert_ephys(sources, file, metadata, session_date)
         else:

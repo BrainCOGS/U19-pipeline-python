@@ -94,8 +94,11 @@ Fix the source of the value, such as the subject's row in the database, then exp
   with its strain and species (`subject.Subject`, `subject.Line`).
 - Hand-picked sources: the optional `details` of the request, which the page asks for
   (`details.py`).
-- Nothing gives the indicator, brain area and wavelengths of an imaging recording yet, so
-  imaging files can't go to the public archive.
+- Imaging recordings, registered or hand-picked: the optional `details.imaging` of the
+  request, with the indicator, imaged area, and excitation and emission wavelength (nm).
+  The website suggests an indicator when the database has one for the animal. Each value
+  goes into every imaging plane, and the plane's description names the missing ones. A file
+  needs all four for the public archive.
 
 **Differences to look at.** The validation report says "To check" when the log's date or
 animal differs from the recording's or the registered session's (`source_checks.py`). That
