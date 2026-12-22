@@ -130,7 +130,7 @@ def test_onebox_analog_first_iteration_leads_trial_by_4_65_ms(tmp_path):
     result = ephys_utils.pipeline_sync(
         trial, iteration, rate, behavior, mode="pulse_signal"
     )
-    assert (result.regular_sync_status, result.fixed_sync_status) == (0, -1)
+    assert (result.regular_sync_status, result.fixed_sync_status) == (0, 0)
     assert result.iteration_idx_vector.size == 0
 
 
