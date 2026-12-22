@@ -5,6 +5,8 @@
 # to resolve imports, and uvx points it at its own tool environment instead.
 
 [environment]
+# The pipeline runs on Linux: check os.killpg etc. against it on Windows hosts too
+python-platform = "linux"
 # `.` holds the first-party packages (u19_pipeline, scripts) and the top-level
 # modules. `tests` matches pytest's `pythonpath`, so `import dbskip` resolves.
 # Set explicitly: ty's default root did not resolve `scripts.*` here.
