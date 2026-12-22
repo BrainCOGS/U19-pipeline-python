@@ -112,9 +112,13 @@ def test_failed_conversion_does_not_publish_partial_output(tmp_path, monkeypatch
     monkeypatch.setattr(convert, "convert_log", fail_after_write)
     paths = source_request.resolve_sources(_request(tmp_path), root=tmp_path)
     output = tmp_path / "output" / "file.nwb"
+    # What a worker killed during this job, and one running another job, leave.
+    for name in (".nwb-file-old", ".nwb-7-other"):
+        (output.parent / name).mkdir(parents=True)
+        (output.parent / name / "file.nwb").write_bytes(b"draft")
     with pytest.raises(ValueError, match="conversion interrupted"):
         source_request.convert_sources(paths, output, metadata={}, session_date=None)
-    assert list(output.parent.iterdir()) == []
+    assert [path.name for path in output.parent.iterdir()] == [".nwb-7-other"]
 
 
 def _ephys_request(root: Path, **options) -> dict:

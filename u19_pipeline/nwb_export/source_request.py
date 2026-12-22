@@ -495,7 +495,11 @@ def convert_sources(
     output.parent.mkdir(parents=True, exist_ok=True)
     if output.resolve() != output:
         raise ValueError("The export output must stay in the NWB output directory.")
-    with TemporaryDirectory(prefix=".nwb-", dir=output.parent) as draft:
+    # A worker that was killed leaves its draft, which can be as large as the raw data.
+    drafts = f".nwb-{output.stem}-"
+    for left in output.parent.glob(f"{drafts}*"):
+        shutil.rmtree(left)
+    with TemporaryDirectory(prefix=drafts, dir=output.parent) as draft:
         file = Path(draft) / output.name
         if sources.modality == "imaging":
             _convert_imaging(sources, file, metadata)
