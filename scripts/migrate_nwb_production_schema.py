@@ -6,7 +6,6 @@ Run this after manually dropping the tables.
 import json
 import datajoint as dj
 
-# Bypass env-var overrides — use ct5868 credentials from config file
 with open("dj_local_conf.json") as _f:
     _conf = json.load(_f)
 dj.config["database.host"] = _conf["database.host"]
