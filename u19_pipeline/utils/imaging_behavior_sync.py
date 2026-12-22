@@ -31,9 +31,8 @@ from u19_alignment.i2c import (
     find_i2c_packets,
 )
 from u19_alignment.imaging.clock import (
-    _OUTLIER_FLOOR_S,
-    _OUTLIER_MADS,
-    behavior_page_window,
+    _REJECT_FLOOR_SECONDS,
+    _REJECT_MADS,
     behavior_times_by_page,
     frame_times_on_behavior_clock,
 )
@@ -47,13 +46,27 @@ from u19_alignment.imaging.headers import (
 )
 from u19_alignment.imaging.labels import (
     MIN_BEHAVIOR_SECS,
-    _trial_fully_imaged,
     split_vec,
     sync_imaging_behavior,
+    trial_fully_imaged,
 )
 
-# The old private name of the decoder.
-_decode_i2c_bytes = decode_i2c_bytes
+# The old names of the rejection constants.
+_OUTLIER_MADS, _OUTLIER_FLOOR_S = _REJECT_MADS, _REJECT_FLOOR_SECONDS
+
+
+def _trial_fully_imaged(
+    trial, frames, frame_time, sync_time, sync_iter, frame_acq, frame_period
+):
+    """:func:`trial_fully_imaged` for a log ``trial`` struct (the old signature)."""
+    return trial_fully_imaged(
+        trial.time, frames, frame_time, sync_time, sync_iter, frame_period, frame_acq
+    )
+
+
+def _decode_i2c_bytes(byte_str):
+    """The old private decoder: any whole number of uint16 values, as getSyncInfo reads them."""
+    return decode_i2c_bytes(byte_str, strict=False)
 
 
 def load_behavior_log(mat_path):

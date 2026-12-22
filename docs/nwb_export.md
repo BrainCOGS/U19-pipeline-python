@@ -184,7 +184,8 @@ process_nwb_conversion
 each I2C `[block, trial, iteration]` packet in the TIFF headers to its logged
 iteration, fits one line per acquisition and ViRMEn clock run, and labels
 frames, all with `u19_alignment` (this repo's `packages/u19-alignment`, strict
-quality checks), the same code the DataJoint sync table uses. The method, the
+quality checks), the same code as the Python port of the DataJoint sync table
+(production populates `SyncImagingBehavior` from MATLAB). The method, the
 quality check and the label rules are in
 [packages/u19-alignment/docs/alignment.md](../packages/u19-alignment/docs/alignment.md);
 what lands in the file is in the converter's `docs/imaging-timing.md`. Nothing

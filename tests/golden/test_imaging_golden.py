@@ -2,9 +2,8 @@
 
 ``data/<case>.npz`` holds what U19-pipeline-matlab's getSyncInfo and SyncImagingBehavior (with PR #72's
 trialFullyImaged) computed for the synthetic sessions of ``cases.py``; ``build_goldens.py`` makes them. Each of
-the eight SyncImagingBehavior fields must match exactly. Known differences (the D-list of the alignment design,
-nwb-sync-2026-12-18/reports/design.md) are ``xfail(strict=True)``: when one is fixed, its xfail fails and must
-go. Goldens for real sessions are read from ``$U19_SYNC_GOLDEN_DIR`` when it is set.
+the eight SyncImagingBehavior fields must match exactly. Known differences are ``xfail(strict=True)``, each with
+a reason below that says what differs and why it is kept: when one is fixed, its xfail fails and must go. Goldens for real sessions are read from ``$U19_SYNC_GOLDEN_DIR`` when it is set.
 
 Every call into the Python sync goes through ``adapter.py``, so moving the code (to ``u19_alignment``)
 changes only that file.

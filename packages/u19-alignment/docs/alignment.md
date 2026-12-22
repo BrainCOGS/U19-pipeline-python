@@ -1,8 +1,10 @@
 # Behavior-to-recording alignment (u19-alignment)
 
 The one description of how the BrainCOGS U19 pipeline puts two-photon imaging and Neuropixels recordings on the ViRMEn
-behavior clock. The code is `packages/u19-alignment` (`u19_alignment`), and the DataJoint tables (`SyncImagingBehavior`,
-`BehaviorSync`), the U19 NWB export and the NWB converter (tank-lab-to-nwb) all call it. Part A is the rules as they are now.
+behavior clock. The code is `packages/u19-alignment` (`u19_alignment`). The ephys `BehaviorSync` table, the Python port of
+`SyncImagingBehavior` (`u19_pipeline.utils.imaging_behavior_sync`; production still populates that table from MATLAB, and
+`tests/golden` compares the two), the U19 NWB export and the NWB converter (tank-lab-to-nwb) call it. Part A is the rules as
+they are now.
 Part B (sections 1-10) is the reference and the history: how the sending side and the MATLAB pipeline work, the measurements
 behind each rule, and what changed when.
 
@@ -108,7 +110,7 @@ end. Each iteration is timed by its own pulse (`ITERATION_TIME = "edge"`). See t
 
 ### Where each rule is tested
 
-`packages/u19-alignment/tests` (the package, 126 tests), `tests/golden` (the MATLAB goldens: synthetic, and the real ef932 /
+`packages/u19-alignment/tests` (the package), `tests/golden` (the MATLAB goldens: synthetic, and the real ef932 /
 ef505 sessions when `U19_SYNC_GOLDEN_DIR` is set; known, kept differences are strict xfails: D10, MATLAB's trial-count and
 single-run quirks, the acquisition-boundary rule), and the converter's `tests/test_imaging_nwb.py`
 (`test_frame_times_and_labels_are_u19_alignments`).

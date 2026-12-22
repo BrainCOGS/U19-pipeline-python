@@ -15,11 +15,10 @@ are directly comparable with existing database entries.
 
 import warnings
 from dataclasses import dataclass
-from datetime import datetime
 
 import numpy as np
 
-from u19_alignment._util import _as_list
+from u19_alignment._util import _as_list, _datevec_to_datetime
 from u19_alignment.behavior import IterationClock
 from u19_alignment.imaging.clock import AlignmentError
 from u19_alignment.imaging.headers import (
@@ -88,15 +87,6 @@ def trial_fully_imaged(
     return bool(
         acquisition_times[0] - frame_period <= offset + iteration_times[0]
         and offset + iteration_times[-1] <= acquisition_times[-1] + frame_period
-    )
-
-
-def _trial_fully_imaged(
-    trial, frames, frame_time, sync_time, sync_iter, frame_acq, frame_period
-):
-    """:func:`trial_fully_imaged` for a log ``trial`` struct (the old signature)."""
-    return trial_fully_imaged(
-        trial.time, frames, frame_time, sync_time, sync_iter, frame_period, frame_acq
     )
 
 
@@ -360,7 +350,11 @@ def sync_imaging_behavior(tif_files, log=None, min_behavior_secs=MIN_BEHAVIOR_SE
     # ---- HACK (from MATLAB): forcibly terminated trials appear in the sync
     # stream but not in the behavior log; frame_labels erased them
     for j_block, max_trial in labelled["aborted"]:
-        n_trials = clock.trials_per_block[j_block - 1] if j_block <= len(blocks) else 0
+        n_trials = (
+            clock.trials_per_block[j_block - 1]
+            if j_block <= len(clock.trials_per_block)
+            else 0
+        )
         warnings.warn(
             f"Nonexistent trial {max_trial} recorded in imaging data for "
             f"behavioral block {j_block} ({n_trials} trials); "
@@ -395,20 +389,10 @@ def sync_imaging_behavior(tif_files, log=None, min_behavior_secs=MIN_BEHAVIOR_SE
                 raise ValueError(
                     "Expected blocks recorded during imaging to be non-decreasing."
                 )
-            block_starts = []
-            for blk in blocks:
-                y, mo, d, h, mi, s = np.asarray(blk.start, dtype=float)
-                block_starts.append(
-                    datetime(
-                        int(y),
-                        int(mo),
-                        int(d),
-                        int(h),
-                        int(mi),
-                        int(s),
-                        int(round((s % 1) * 1e6)),
-                    )
-                )
+            block_starts = [
+                _datevec_to_datetime(np.asarray(blk.start, dtype=float))
+                for blk in blocks
+            ]
             if sorted(block_starts) != block_starts:
                 raise ValueError("Behavioral block start times are not sorted.")
 

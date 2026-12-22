@@ -50,9 +50,6 @@ MAX_REJECTED_FRACTION = 0.05
 MAX_RESIDUAL_SECONDS = 0.010
 RESIDUAL_PERCENTILES = (1, 95)
 
-# The old names of the rejection constants.
-_OUTLIER_MADS, _OUTLIER_FLOOR_S = _REJECT_MADS, _REJECT_FLOOR_SECONDS
-
 METHOD = (
     "A straight line from each packet's logged iteration time on ViRMEn's elapsed "
     "clock to its arrival on the ScanImage clock. Each trial's first iteration is "
@@ -110,15 +107,15 @@ def fit_clock(times, elapsed, iterations, *, strict=True):
     minimum warn (:class:`AlignmentWarning`) instead of raising; fewer than two
     usable packets is always an :class:`AlignmentError`.
     """
-    times, elapsed, iterations = (np.asarray(v) for v in (times, elapsed, iterations))
-    times = times.astype("float64")
-    elapsed = elapsed.astype("float64")
+    times = np.asarray(times, dtype="float64")
+    elapsed = np.asarray(elapsed, dtype="float64")
     failures = []
-    eligible = iterations > 1
-    if eligible.sum() < 2:
+    eligible = np.asarray(iterations) > 1
+    n_eligible = int(eligible.sum())
+    if n_eligible < 2:
         raise AlignmentError(
             "Not enough synchronized frames to fit a clock mapping: only "
-            f"{eligible.sum()} usable I2C packets match the log"
+            f"{n_eligible} usable I2C packets match the log"
         )
     if times.size < MIN_PACKETS:
         _fail(
@@ -127,9 +124,9 @@ def fit_clock(times, elapsed, iterations, *, strict=True):
             strict,
             failures,
         )
-    elif eligible.sum() < MIN_PACKETS:
+    elif n_eligible < MIN_PACKETS:
         _fail(
-            f"only {eligible.sum()} usable I2C packets match the log; "
+            f"only {n_eligible} usable I2C packets match the log; "
             f"{MIN_PACKETS} are needed",
             strict,
             failures,
@@ -159,10 +156,10 @@ def fit_clock(times, elapsed, iterations, *, strict=True):
             strict,
             failures,
         )
-    n_rejected = int(eligible.sum() - keep.sum())
-    if n_rejected > MAX_REJECTED_FRACTION * eligible.sum():
+    n_rejected = n_eligible - int(keep.sum())
+    if n_rejected > MAX_REJECTED_FRACTION * n_eligible:
         _fail(
-            f"{n_rejected} of {eligible.sum()} packets are off the line, so one line "
+            f"{n_rejected} of {n_eligible} packets are off the line, so one line "
             "doesn't fit this session",
             strict,
             failures,
@@ -298,23 +295,17 @@ def fit_frame_times(
     times = np.full(frame_time.size, np.nan)
     frame_run = np.zeros(frame_time.size, dtype=int)
     fits, errors = {}, []
-
-    def failed(message):
-        error = AlignmentError(message)
-        if strict:
-            raise error
-        errors.append(error)
-        warnings.warn(message, AlignmentWarning, stacklevel=3)
-
     for acquisition in np.unique(frame_acquisition).tolist():
         in_acquisition = packet_acquisition == acquisition
         sub = {name: column[in_acquisition] for name, column in packets.items()}
         elapsed = match_packets(sub, clock, on_unmatched=on_unmatched)
         matched = ~np.isnan(elapsed)
         if not matched.any():
-            failed(
+            _fail(
                 "Not enough synchronized frames to fit a clock mapping: no I2C "
-                f"packet of acquisition {acquisition} matches the log"
+                f"packet of acquisition {acquisition} matches the log",
+                strict,
+                errors,
             )
             continue
         packet_run = np.array([run_of(int(block)) for block in sub["block"]], dtype=int)
@@ -333,7 +324,11 @@ def fit_frame_times(
                     if max(getattr(clock, "block_runs", None) or [1]) > 1
                     else ""
                 )
-                failed(f"{where} can't be put on the behavior clock: {error}")
+                _fail(
+                    f"{where} can't be put on the behavior clock: {error}",
+                    strict,
+                    errors,
+                )
         frames = np.flatnonzero(frame_acquisition == acquisition)
         anchors = sub["frame_index"][matched]
         latest = np.searchsorted(anchors, frames, side="right") - 1
@@ -346,7 +341,7 @@ def fit_frame_times(
             times[these] = fit.to_elapsed(frame_time[these])
             frame_run[these] = run
     if not fits:
-        raise errors[0]
+        raise AlignmentError(errors[0])
     return FrameTimes(times=times, run=frame_run, fits=fits)
 
 
@@ -392,8 +387,10 @@ def behavior_times_by_page(sync, log):
 
     A page gets a time when its first packet names a (block, trial, iteration)
     that the log holds, including the trial in progress when the log was
-    saved: ``trial.start + trial.time[iteration - 1]``. Original packet labels
-    are used even when partial trials have no frame span.
+    saved: ``trial.start + trial.time[iteration - 1]``. With
+    :class:`FileSyncInfo` files the original packet labels are used, even for
+    trials whose labels were cleared (partly imaged or aborted); other files
+    take the sync dict's labels, so those trials' pages get NaN.
     """
     clock = _clock(log)
     files = sync["files"]
@@ -415,42 +412,6 @@ def behavior_times_by_page(sync, log):
         if start is not None and 1 <= itr <= len(times):
             behav_t[i] = start + times[itr - 1]
     return behav_t
-
-
-def behavior_page_window(sync, log):
-    """First and last page (0-based, inclusive) recorded during behavior.
-
-    Found by time on the fitted clock: the page in which the first logged
-    iteration falls, through the page in which the last one falls. Packet
-    arrival is not used to bound it -- a trial's first packet is sent after
-    trial setup and routinely arrives a frame or more late, which would drop
-    the frames in which behavior began. Pages outside cannot be tied to any
-    part of the experiment; pages inside without a packet (stalls at trial
-    ends) stay inside. Trials missing from the log (an aborted final trial)
-    are not behavior. If imaging started after behavior, the window starts at
-    page 0 (likewise at the end).
-    """
-    clock = _clock(log)
-    page_t, *_ = frame_times_on_behavior_clock(sync, clock)
-    starts, ends = [], []
-    for key, (start, t) in clock.items():
-        if key == clock.in_progress:
-            continue
-        if t.size and np.isfinite(start):
-            starts.append(start + t[0])
-            ends.append(start + t[-1])
-    if not starts:
-        raise ValueError("The behavior log contains no iterations.")
-    # page p covers [page_t[p], page_t[p + 1]); the 1 us tolerance keeps an
-    # iteration that lands exactly on a page start (up to fit round-off) in
-    # that page rather than the one before
-    tol = 1e-6
-    first = int(np.searchsorted(page_t, min(starts) + tol, side="right")) - 1
-    last = int(np.searchsorted(page_t, max(ends) + tol, side="right")) - 1
-    first, last = max(first, 0), min(last, page_t.size - 1)
-    if last < 0 or first > page_t.size - 1 or last < first:
-        raise ValueError("The behavior log does not overlap the imaging.")
-    return first, last
 
 
 def frame_times_on_behavior_clock(sync, log, *, strict=False, on_unmatched="skip"):
