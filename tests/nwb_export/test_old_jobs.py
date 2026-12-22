@@ -203,6 +203,13 @@ PATH_CASES = {
     "/Volumes/braininit/Data/Raw/a.mat": "Raw/a.mat",
     r"\\cup.pni.princeton.edu\braininit\Data\Raw\a.mat": "Raw/a.mat",
     r"Z:\Data\Raw\a.mat": "Raw/a.mat",
+    "/jukebox/braininit/Data/Raw/a.mat": "Raw/a.mat",
+    "//cup/braininit/Data/Raw/a.mat": "Raw/a.mat",
+    r"\\cup\braininit\Data\Raw\a.mat": "Raw/a.mat",
+    "smb://cup.pni.princeton.edu/braininit/Data/Raw/a.mat": "Raw/a.mat",
+    "smb://cup/braininit/Data/Raw/a.mat": "Raw/a.mat",
+    # Another file server, so it stays outside Data.
+    "/mnt/bucket/braininit/Data/Raw/a.mat": "/mnt/bucket/braininit/Data/Raw/a.mat",
     "Data/Raw/a.mat": "Raw/a.mat",
     "Raw/imaging/abc": "Raw/imaging/abc",
     "Processed/imaging/abc": "Processed/imaging/abc",

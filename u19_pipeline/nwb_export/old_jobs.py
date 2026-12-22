@@ -31,6 +31,10 @@ LAB_ALIASES = (
     "/mnt/braininit",
     "/Volumes/braininit",
     "//cup.pni.princeton.edu/braininit",
+    "//cup/braininit",
+    "smb://cup.pni.princeton.edu/braininit",
+    "smb://cup/braininit",
+    "/jukebox/braininit",  # on the cluster; /mnt/bucket is another server
     "Z:",
 )
 
