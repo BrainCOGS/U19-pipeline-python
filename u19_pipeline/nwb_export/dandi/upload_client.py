@@ -6,7 +6,8 @@ dandi's ``refresh`` policy: another export of the same session replaces the firs
 or is skipped without an error when DANDI's file is newer.
 
 dandi takes the API key from an environment variable, which is set for the duration of
-the call. The file is copied to a staging folder, and only that copy is checked and sent.
+the call. The file is staged as a hard link beside itself, or as a copy when
+``NWB_UPLOAD_DIR`` names a folder for that, and the staged file is checked and sent.
 """
 
 from __future__ import annotations
@@ -15,6 +16,8 @@ import hashlib
 import os
 import shutil
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 
@@ -25,6 +28,41 @@ class ChangedFileError(RuntimeError):
 def sha256_of(path: Path) -> str:
     with path.open("rb") as file:
         return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def _copy(path: Path, staged: Path) -> None:
+    folder, size = staged.parent, path.stat().st_size
+    free = shutil.disk_usage(folder).free
+    if free < size:
+        raise RuntimeError(
+            f"Not enough space to prepare the upload: {folder.parent} has "
+            f"{free / 1e9:.1f} GB free and the file has {size / 1e9:.1f} GB. Free some "
+            "space, or set NWB_UPLOAD_DIR for the worker, then rerun the job."
+        )
+    shutil.copy2(path, staged)
+
+
+@contextmanager
+def _staged(path: Path) -> Iterator[Path]:
+    """The file in a folder of its own, where dandi can rename it."""
+    configured = os.environ.get("NWB_UPLOAD_DIR")
+    prefix = f".upload-{path.stem}-"
+    parent = Path(configured) if configured else path.parent
+    # A worker that was killed leaves its folder.
+    for left in parent.glob(f"{prefix}*"):
+        shutil.rmtree(left)
+    with tempfile.TemporaryDirectory(
+        prefix=prefix, dir=parent, ignore_cleanup_errors=True
+    ) as folder:
+        staged = Path(folder) / path.name
+        if configured:
+            _copy(path, staged)
+        else:
+            try:
+                os.link(path, staged)
+            except OSError:  # not every network share has hard links
+                _copy(path, staged)
+        yield staged
 
 
 def _organize(staged: Path, dandiset: Path, label: str | None) -> Path:
@@ -111,9 +149,7 @@ class DandiUploadClient:
         prev_value = os.environ.get(env_var)
         try:
             os.environ[env_var] = self._api_key
-            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
-                staged = Path(folder) / path.name
-                shutil.copy2(path, staged)
+            with _staged(path) as staged:
                 if sha256_of(staged) != sha256:
                     raise ChangedFileError(
                         f"{path} changed since review. Rerun the job to check it again."

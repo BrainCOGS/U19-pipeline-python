@@ -9,6 +9,7 @@ from uuid import uuid4
 
 import pytest
 
+from u19_pipeline.nwb_export.dandi import upload_client
 from u19_pipeline.nwb_export.dandi.upload_client import (
     ChangedFileError,
     DandiUploadClient,
@@ -86,6 +87,63 @@ def test_a_file_that_changed_since_review_is_refused(monkeypatch, tmp_path):
     path.write_bytes(b"nwb")
     with pytest.raises(ChangedFileError, match="changed since review"):
         _upload(path, sha256="0" * 64)
+
+
+def _staged_in(monkeypatch) -> list[Path]:
+    """The folders that hold the files being sent."""
+    folders = []
+
+    def send(_client, staged, _label):
+        assert staged.read_bytes() == b"nwb"
+        folders.append(staged.parent)
+        return "asset"
+
+    monkeypatch.setattr(DandiUploadClient, "_send", send)
+    return folders
+
+
+def _no_room(monkeypatch):
+    space = SimpleNamespace(free=2)
+    monkeypatch.setattr(upload_client.shutil, "disk_usage", lambda _: space)
+
+
+def test_a_file_is_linked_beside_itself_not_copied(monkeypatch, tmp_path):
+    """Issue #293: a copy in /tmp needs room for the whole file there."""
+    folders = _staged_in(monkeypatch)
+    _no_room(monkeypatch)
+    monkeypatch.delenv("NWB_UPLOAD_DIR", raising=False)
+    path = tmp_path / "1.nwb"
+    path.write_bytes(b"nwb")
+    left = tmp_path / ".upload-1-old"  # by a worker that was killed
+    left.mkdir()
+    _upload(path)
+    assert [folder.parent for folder in folders] == [tmp_path]
+    assert [item.name for item in tmp_path.iterdir()] == ["1.nwb"]
+
+
+@pytest.mark.parametrize("configured", [True, False])
+def test_a_copy_needs_enough_space(monkeypatch, tmp_path, configured):
+    folders = _staged_in(monkeypatch)
+    path = tmp_path / "1.nwb"
+    path.write_bytes(b"nwb")
+    where = tmp_path
+    if configured:
+        where = tmp_path / "scratch"
+        where.mkdir()
+        monkeypatch.setenv("NWB_UPLOAD_DIR", str(where))
+    else:
+        monkeypatch.delenv("NWB_UPLOAD_DIR", raising=False)
+
+        def refuse(*_):
+            raise OSError("links are not supported")
+
+        monkeypatch.setattr(upload_client.os, "link", refuse)
+    _upload(path)
+    assert [folder.parent for folder in folders] == [where]
+    _no_room(monkeypatch)
+    with pytest.raises(RuntimeError, match="Not enough space to prepare the upload"):
+        _upload(path)
+    assert len(folders) == 1
 
 
 class FakeDandiset:
