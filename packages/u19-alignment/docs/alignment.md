@@ -764,4 +764,3 @@ converter's semantics, with these choices:
 
 The stored fields (labels and spans) did not change on the sample session
 (1, 20 and 45 files); frame times moved by at most 0.03 ms.
-

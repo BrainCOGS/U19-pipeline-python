@@ -20,8 +20,13 @@ repos:
       exclude: \.ipynb$
     - id: name-tests-test
       args: ["--pytest-test-first"]
-      # Shared skip helper imported by the tests, not a test module.
-      exclude: ^tests/dbskip\.py$
+      # Support modules and the golden fixture generator are imported by tests.
+      exclude: |
+        (?x)^(
+          tests/dbskip\.py|
+          tests/golden/(adapter|build_goldens|cases|synthetic_tiff)\.py|
+          packages/u19-alignment/tests/synthetic_ephys\.py
+        )$
 
 - repo: https://github.com/astral-sh/ruff-pre-commit
   rev: v0.16.10
