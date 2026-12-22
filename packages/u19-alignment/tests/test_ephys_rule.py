@@ -199,7 +199,7 @@ def test_the_first_trials_early_pulse_is_kept():
 def test_a_pulse_too_far_ahead_is_not_moved():
     trial, iteration, rate, behavior, _ = _pulse_lines([3.0, 12.0])
     result = ps.pipeline_sync(trial, iteration, rate, behavior)
-    assert (result.regular_sync_status, result.fixed_sync_status) == (0, -1)
+    assert (result.regular_sync_status, result.fixed_sync_status) == (0, 0)
 
 
 def test_a_missing_pulse_is_not_hidden_by_moving_a_boundary():
@@ -207,7 +207,91 @@ def test_a_missing_pulse_is_not_hidden_by_moving_a_boundary():
     gone = pulses[2][5]
     iteration[gone : gone + 70] = 0
     result = ps.pipeline_sync(trial, iteration, rate, behavior)
-    assert (result.regular_sync_status, result.fixed_sync_status) == (0, -1)
+    assert (result.regular_sync_status, result.fixed_sync_status) == (0, 0)
+
+
+def test_recording_cut_inside_the_last_trial_keeps_only_the_measured_prefix():
+    trial, iteration, rate, behavior, pulses = _pulse_lines([3.0] * 6)
+    count = 25
+    stop = (pulses[-1][count - 1] + pulses[-1][count]) // 2
+
+    result = ps.pipeline_sync(trial[:stop], iteration[:stop], rate, behavior)
+
+    assert (result.mode, result.regular_sync_status, result.fixed_sync_status) == (
+        "pulse_signal",
+        1,
+        0,
+    )
+    starts = ps.rising_edges(trial) - 1
+    np.testing.assert_array_equal(result.trial_idx_vector, starts)
+    expected_pulses = [*pulses[:-1], pulses[-1][:count]]
+    for start, stored, measured in zip(
+        starts, result.iteration_idx_vector, expected_pulses, strict=True
+    ):
+        np.testing.assert_array_equal(stored, [start, *(measured[1:] - 1)])
+    last_borrowed = result.iteration_idx_vector_from_virmen[-1]
+    assert len(last_borrowed) == count
+    assert last_borrowed[-1] < stop
+    measured_edges = iteration_edges(
+        result.iteration_idx_vector, trial[:stop], iteration[:stop], result.mode, rate
+    )
+    timed = iteration_times(result.iteration_idx_vector, measured_edges, rate)
+    np.testing.assert_array_equal(measured_edges[-1], expected_pulses[-1])
+    assert len(timed[-1]) == count
+    with pytest.raises(ValueError, match="iterations"):
+        behavior_timestamps(timed, [len(t) for t in behavior])
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["earlier_missing", "earlier_extra", "long_tail", "bad_prefix", "missing_first"],
+)
+def test_last_trial_truncation_does_not_hide_a_pulse_mismatch(case):
+    trial, iteration, rate, behavior, pulses = _pulse_lines([3.0] * 6)
+    count = 25
+    stop = (pulses[-1][count - 1] + pulses[-1][count]) // 2
+    if case == "long_tail":
+        iteration[pulses[-1][count] :] = 0
+        stop = len(iteration)
+    elif case == "earlier_extra":
+        extra = (pulses[2][5] + pulses[2][6]) // 2
+        iteration[extra : extra + 70] = 1
+    else:
+        last_trial = case in ("bad_prefix", "missing_first")
+        missing = pulses[-1 if last_trial else 2][0 if case == "missing_first" else 5]
+        iteration[missing : missing + 70] = 0
+
+    result = ps.pipeline_sync(trial[:stop], iteration[:stop], rate, behavior)
+
+    assert (result.regular_sync_status, result.fixed_sync_status) == (0, 0)
+    assert result.iteration_idx_vector.size == 0
+
+
+def test_complete_pulse_session_keeps_all_iterations():
+    trial, iteration, rate, behavior, pulses = _pulse_lines([3.0] * 6)
+
+    result = ps.pipeline_sync(trial, iteration, rate, behavior)
+
+    assert (result.regular_sync_status, result.fixed_sync_status) == (1, 0)
+    for start, measured, stored in zip(
+        ps.rising_edges(trial) - 1, pulses, result.iteration_idx_vector, strict=True
+    ):
+        np.testing.assert_array_equal(stored, [start, *(measured[1:] - 1)])
+
+
+def test_missing_final_trial_start_is_a_permanent_sync_failure():
+    trial, iteration, rate, behavior, pulses = _pulse_lines([3.0] * 6)
+    stop = pulses[-1][0] - 1
+    with pytest.raises(ps.PermanentBehaviorSyncError, match="Only 5 trial pulses"):
+        ps.pipeline_sync(trial[:stop], iteration[:stop], rate, behavior)
+
+
+def test_missing_multiple_trial_starts_stays_an_unexpected_failure():
+    trial, iteration, rate, behavior, pulses = _pulse_lines([3.0] * 6)
+    stop = pulses[-2][0] - 1
+    with pytest.raises(ValueError, match="Only 4 trial pulses") as error:
+        ps.pipeline_sync(trial[:stop], iteration[:stop], rate, behavior)
+    assert not isinstance(error.value, ps.PermanentBehaviorSyncError)
 
 
 def test_each_iteration_is_timed_by_its_own_pulse_by_default():

@@ -5,6 +5,10 @@ from dataclasses import dataclass
 import numpy as np
 
 
+class PermanentBehaviorSyncError(ValueError):
+    """The recorded inputs cannot be synchronized by this pipeline."""
+
+
 @dataclass(frozen=True)
 class PipelineSync:
     """What BehaviorSync stores in `sync_data`, plus its status flags and the detection mode."""
@@ -1259,6 +1263,34 @@ def main_ephys_fix_sync_code(
     return 1, result
 
 
+def _is_truncated_final_trial(trial_line, iteration_line, rate, behavior_time):
+    """Check that the last trial's pulses stop at the end of the recording."""
+    starts, _ = get_idx_trial_start(trial_line)
+    if starts.size != len(behavior_time):
+        return False
+    logged = np.asarray(behavior_time[-1], dtype=np.float64).ravel()
+    counts = [np.size(times) for times in behavior_time]
+    edges = _pulse_edges_by_trial(starts, iteration_line, rate, counts)[-1]
+    if not 0 < edges.size < logged.size:
+        return False
+
+    expected = np.diff(logged[: edges.size + 1])
+    if not np.all(np.isfinite(expected) & (expected > 0)):
+        return False
+    # A missing first pulse can otherwise look like a prefix on a periodic
+    # clock. Allow the rig's TTL lead, bounded by half the first frame interval.
+    first_offset = abs(edges[0] - (starts[-1] + 1)) / rate
+    if first_offset > min(MAX_FIRST_PULSE_LEAD_SECONDS, expected[0] / 2) + 1 / rate:
+        return False
+    # Allow pulse jitter and one sample of quantization, well below a missed
+    # frame. Compare the actual iteration edges, including iteration 1.
+    tolerance = np.minimum(0.005, expected[:-1] / 4) + 1 / rate
+    if not np.all(np.abs(np.diff(edges) / rate - expected[:-1]) <= tolerance):
+        return False
+    next_edge = edges[-1] + round(expected[-1] * rate)
+    return iteration_line.size <= next_edge
+
+
 def pipeline_sync(trial_line, iteration_line, rate, behavior_time, mode=None):
     """BehaviorSync.make from the lines on: the regular path, the fix path if it fails, and the ViRMEn-borrowed vectors.
 
@@ -1270,8 +1302,20 @@ def pipeline_sync(trial_line, iteration_line, rate, behavior_time, mode=None):
     trial_count_diff, big, small = assert_iteration_samples_count(
         detected["iter_start_idx"], behavior_time
     )
+    n_detected = detected["iter_start_idx"].size
+    n_trials = behavior_time.shape[0]
+    if 0 < n_detected == n_trials - 1 and not (big or small):
+        raise PermanentBehaviorSyncError(
+            f"Only {n_detected} trial pulses for {n_trials} logged trials"
+        )
+
+    truncated = False
     if detected["mode"] == "pulse_signal":
-        status = -1 if trial_count_diff or big or small else 1
+        if not trial_count_diff and big + small == [n_trials - 1]:
+            truncated = _is_truncated_final_trial(
+                trial_line, iteration_line, rate, behavior_time
+            )
+        status = 1 if truncated or not (trial_count_diff or big or small) else -1
     else:
         status = evaluate_sync_process(
             trial_count_diff, big, small, behavior_time.shape[0]
@@ -1297,13 +1341,18 @@ def pipeline_sync(trial_line, iteration_line, rate, behavior_time, mode=None):
     virmen_trials, virmen_iterations = get_iteration_intertrial_from_virmen_time(
         trial_line, rate, behavior_time.shape[0], behavior_time
     )
+    if truncated:
+        # Keep the legacy estimate for the recorded prefix, without adding
+        # logged iterations for which this file never recorded a pulse.
+        prefix = virmen_iterations[-1][: iteration_idx[-1].size]
+        virmen_iterations[-1] = prefix[prefix < iteration_line.size]
     return PipelineSync(
         trial_idx,
         iteration_idx,
         virmen_trials,
         virmen_iterations,
         status_regular,
-        int(status_fix),
+        int(status_fix == 1),
         detected["mode"],
     )
 

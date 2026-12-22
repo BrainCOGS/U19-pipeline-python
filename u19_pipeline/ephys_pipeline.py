@@ -8,6 +8,7 @@ import subprocess
 
 import datajoint as dj
 import numpy as np
+from u19_alignment.ephys.pulses import PermanentBehaviorSyncError
 from element_array_ephys import ephys_precluster as ephys_element
 from element_array_ephys import probe as probe_element
 from element_array_ephys.readers import spikeglx
@@ -98,8 +99,10 @@ def get_full_session_directory(recording_key):
     )
 
     print("ephys dir:", session_dir)
-    nidq_session = list(session_dir.glob("*nidq.bin*"))
-    obx_session = list(session_dir.glob("*obx.bin*"))
+    # Enumerate explicitly so a directory access error still reaches the caller.
+    streams = list(session_dir.iterdir())
+    nidq_session = [path for path in streams if path.match("*nidq.bin*")]
+    obx_session = [path for path in streams if path.match("*obx.bin*")]
 
     if len(nidq_session) == 0 and len(obx_session) == 0:
         print("No ephys session found")
@@ -344,7 +347,7 @@ class BehaviorSync(dj.Imported):
     iteration_index_nidq  : longblob     # Virmen index time series. Length of this longblob should be the number of samples in the nidaq file.
     trial_index_nidq=null : longblob     # Trial index time series. length of this longblob should be the number of samples in the nidaq file.
     sync_data=null        : longblob     # Dictionary with summarized sync data, iteration & trial start idxs and virmen aided sync
-    regular_sync_status   : tinyint      # =1 if all pulses found and sync was done without fix; = 0 otherwise
+    regular_sync_status   : tinyint      # =1 for pulse sync without repair, including a confirmed final-trial cutoff; =0 otherwise
     fixed_sync_status     : tinyint      # =1 if "fix" method was succesfull to patch missing pulses; =0 othewise
     virmen_sync_status    : tinyint      # =1 if "virmen" borrowed sync method was successfull; =0 otherwise
     """
@@ -365,14 +368,20 @@ class BehaviorSync(dj.Imported):
         # Pull the Nidaq file/record
         print(key)
         try:
-            ephys_session_fullpath = get_full_session_directory(key)
-
             # Get behavior key
             behavior_key = (recording.Recording.BehaviorSession & key).fetch1()
             behavior_key.pop("recording_id")
 
             if "testuser" in behavior_key["subject_fullname"]:
                 return
+
+            if behavior_key["session_date"] <= datetime.date(2021, 6, 1):
+                raise PermanentBehaviorSyncError(
+                    "Sessions on or before 2021-06-01 are no longer supported"
+                )
+            ephys_session_fullpath = get_full_session_directory(key)
+            if not ephys_session_fullpath:
+                raise PermanentBehaviorSyncError("No NIDQ or OneBox sync file found")
 
             # If a specific block is requested, add that to our behavior_key. It should be an int referring to virmen block number.
             # This is useful for sessions in which the nidaq stream was interrupted due to restarting virmen
@@ -398,9 +407,6 @@ class BehaviorSync(dj.Imported):
                 raise ValueError("No behavior found")
 
             print("after reading behavior data")
-
-            if behavior_key["session_date"] <= datetime.date(2021, 6, 1):
-                raise ValueError("Old sessions < 2022 are no longer supported")
 
             nidq_meta, nidq_sampling_rate = ephys_utils.read_nidq_meta_samp_rate(
                 ephys_session_fullpath
@@ -452,6 +458,8 @@ class BehaviorSync(dj.Imported):
             else:
                 return final_key
 
+        except PermanentBehaviorSyncError:
+            raise
         except Exception:
             logging.getLogger(__name__).exception("BehaviorSync failed for %s", key)
             raise

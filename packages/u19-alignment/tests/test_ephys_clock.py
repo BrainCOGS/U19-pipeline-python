@@ -137,7 +137,7 @@ def test_missed_pulses_do_not_report_a_successful_fix():
     word, _ = sync_word(trials, n_samples=int(NIDQ_RATE * 110), skip=skip)
     result = ps.pipeline_sync(*_lines(word), NIDQ_RATE, _behavior_time(trials))
     assert result.regular_sync_status == 0
-    assert result.fixed_sync_status == -1
+    assert result.fixed_sync_status == 0
     assert result.iteration_idx_vector.size == 0
 
 
