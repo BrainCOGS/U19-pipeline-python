@@ -144,22 +144,22 @@ def test_every_case_has_a_golden():
 def test_headers_match_get_sync_info(synthetic, case):
     """The TIFFs the generator writes now are the ones MATLAB read, and the Python header parser reads them as
     getSyncInfo did (epoch to the microsecond, the rest exactly)."""
-    z = _load(DATA / f"{case}.npz")
     tiffs, _ = synthetic[case]
-    assert [t.name for t in tiffs] == z["tiffs"].tolist()
-    parsed = [python_header(t) for t in tiffs]
-    assert [p[0] for p in parsed] == z["gsi_acquisition"].tolist()
-    np.testing.assert_allclose(
-        np.array([p[1] for p in parsed]), z["gsi_epoch"], rtol=0, atol=1e-6
-    )
-    assert [p[2].size for p in parsed] == z["gsi_nframes"].tolist()
-    np.testing.assert_array_equal(
-        np.concatenate([p[2] for p in parsed]), z["gsi_frame_time"]
-    )
-    np.testing.assert_array_equal(
-        np.concatenate([p[3] for p in parsed]), z["gsi_sync_time"]
-    )
-    np.testing.assert_array_equal(np.hstack([p[4] for p in parsed]), z["gsi_data"])
+    with _load(DATA / f"{case}.npz") as z:
+        assert [t.name for t in tiffs] == z["tiffs"].tolist()
+        parsed = [python_header(t) for t in tiffs]
+        assert [p[0] for p in parsed] == z["gsi_acquisition"].tolist()
+        np.testing.assert_allclose(
+            np.array([p[1] for p in parsed]), z["gsi_epoch"], rtol=0, atol=1e-6
+        )
+        assert [p[2].size for p in parsed] == z["gsi_nframes"].tolist()
+        np.testing.assert_array_equal(
+            np.concatenate([p[2] for p in parsed]), z["gsi_frame_time"]
+        )
+        np.testing.assert_array_equal(
+            np.concatenate([p[3] for p in parsed]), z["gsi_sync_time"]
+        )
+        np.testing.assert_array_equal(np.hstack([p[4] for p in parsed]), z["gsi_data"])
 
 
 @pytest.mark.parametrize(
@@ -176,9 +176,9 @@ def test_headers_match_get_sync_info(synthetic, case):
     ],
 )
 def test_sync_matches_matlab(python_synthetic, case, field):
-    z = _load(DATA / f"{case}.npz")
-    assert not str(z["error_message"]), f"MATLAB failed: {z['error_message']}"
-    assert_same(python_synthetic[case][field], golden_field(z, field), field)
+    with _load(DATA / f"{case}.npz") as z:
+        assert not str(z["error_message"]), f"MATLAB failed: {z['error_message']}"
+        assert_same(python_synthetic[case][field], golden_field(z, field), field)
 
 
 # D9 (packetless_frames_of_next_acquisition) follows MATLAB since the unified alignment, so it has no xfail.
@@ -186,7 +186,8 @@ FUNCTION_KNOWN = {}
 
 
 def _function_cases():
-    z = _load(DATA / "trial_fully_imaged.npz")
+    with _load(DATA / "trial_fully_imaged.npz") as z:
+        names = z["names"]
     return [
         pytest.param(
             str(n),
@@ -195,19 +196,26 @@ def _function_cases():
             if n in FUNCTION_KNOWN
             else [],
         )
-        for n in z["names"]
+        for n in names
     ]
 
 
 @pytest.mark.parametrize("name", _function_cases())
 def test_trial_fully_imaged_matches_matlab(name):
-    z = _load(DATA / "trial_fully_imaged.npz")
-    args = [
-        z[f"{name}__{f}"]
-        for f in ("iterTime", "frames", "frameTime", "syncTime", "syncIter", "frameAcq")
-    ]
-    got = python_trial_fully_imaged(*args, z[f"{name}__framePeriod"])
-    assert got == bool(z[f"{name}__imaged"])
+    with _load(DATA / "trial_fully_imaged.npz") as z:
+        args = [
+            z[f"{name}__{f}"]
+            for f in (
+                "iterTime",
+                "frames",
+                "frameTime",
+                "syncTime",
+                "syncIter",
+                "frameAcq",
+            )
+        ]
+        got = python_trial_fully_imaged(*args, z[f"{name}__framePeriod"])
+        assert got == bool(z[f"{name}__imaged"])
 
 
 # ---- real sessions (env-gated) -------------------------------------------------------------------------------
@@ -259,6 +267,6 @@ def _real_python(name, z):
 
 @pytest.mark.parametrize(("session", "field"), _real_sessions())
 def test_real_session_matches_matlab(session, field):
-    z = _load(Path(REAL_DIR) / f"{session}.npz")
-    assert not str(z["error_message"]), f"MATLAB failed: {z['error_message']}"
-    assert_same(_real_python(session, z)[field], golden_field(z, field), field)
+    with _load(Path(REAL_DIR) / f"{session}.npz") as z:
+        assert not str(z["error_message"]), f"MATLAB failed: {z['error_message']}"
+        assert_same(_real_python(session, z)[field], golden_field(z, field), field)
