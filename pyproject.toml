@@ -142,7 +142,7 @@ u19-alignment = { workspace = true }
 # Pinned to a commit. Bump it when the converter changes; the export calls
 # tank_lab_to_nwb.imaging.convert.convert_session and .suite2p.convert_suite2p.
 # The consolidated converter uses u19-alignment for imaging and ephys.
-tank-lab-to-nwb = { git = "https://github.com/BrainCOGS/tank-lab-to-nwb", rev = "06da661e2b063fdb525f17baae314ae932910f51" }
+tank-lab-to-nwb = { git = "https://github.com/BrainCOGS/tank-lab-to-nwb", rev = "bcb05c6440cbb0e559b6851f2ab539ba72f783cf" }
 # tank-lab-to-nwb installs this from its tag until it's on PyPI, and uv doesn't
 # take a dependency's sources, so it's repeated here.
 ndx-tank-metadata = { git = "https://github.com/BrainCOGS/ndx-tank-metadata", tag = "v0.5.0" }

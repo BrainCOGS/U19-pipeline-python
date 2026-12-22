@@ -5742,7 +5742,7 @@ wheels = [
 [[package]]
 name = "tank-lab-to-nwb"
 version = "0.4.0"
-source = { git = "https://github.com/BrainCOGS/tank-lab-to-nwb?rev=06da661e2b063fdb525f17baae314ae932910f51#06da661e2b063fdb525f17baae314ae932910f51" }
+source = { git = "https://github.com/BrainCOGS/tank-lab-to-nwb?rev=bcb05c6440cbb0e559b6851f2ab539ba72f783cf#bcb05c6440cbb0e559b6851f2ab539ba72f783cf" }
 dependencies = [
     { name = "dandi", version = "0.85.0", source = { registry = "https://pypi.org/simple" } },
     { name = "h5py" },
@@ -6229,7 +6229,7 @@ requires-dist = [
     { name = "six", marker = "extra == 'pipeline'" },
     { name = "suite2p", marker = "extra == 'pipeline'", specifier = "==1.1.0" },
     { name = "tables", specifier = ">=3.8" },
-    { name = "tank-lab-to-nwb", marker = "python_full_version < '3.14' and extra == 'nwb'", git = "https://github.com/BrainCOGS/tank-lab-to-nwb?rev=06da661e2b063fdb525f17baae314ae932910f51" },
+    { name = "tank-lab-to-nwb", marker = "python_full_version < '3.14' and extra == 'nwb'", git = "https://github.com/BrainCOGS/tank-lab-to-nwb?rev=bcb05c6440cbb0e559b6851f2ab539ba72f783cf" },
     { name = "tifffile", marker = "extra == 'pipeline'" },
     { name = "u19-alignment", editable = "packages/u19-alignment" },
 ]
