@@ -675,7 +675,6 @@ def behavior_sync_frame_counter_method(
             if (
                 framenumber_in_trial[g + 2] - framenumber_in_trial[g] == 2
             ):  # skipped frame, should be very rare
-                pass
                 framenumber_in_trial[g + 1] = framenumber_in_trial[g] + 1
                 skipped_frames = skipped_frames + 1
             else:  # If random number, nidaq sample in the middle of update.

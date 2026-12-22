@@ -61,7 +61,7 @@ def test_frame_late_pulses_need_no_tolerance():
         if rng.random() < 0.08
     }
     word, truth = sync_word(
-        trials, n_samples=int(NIDQ_RATE * 80), late={key: 0.0167 * 0.6 for key in late}
+        trials, n_samples=int(NIDQ_RATE * 80), late=dict.fromkeys(late, 0.0167 * 0.6)
     )
     result, edges = _pipeline(word, trials)
     assert result.regular_sync_status == 1
