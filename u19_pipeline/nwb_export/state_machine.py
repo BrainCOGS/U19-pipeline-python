@@ -39,11 +39,11 @@ ALLOWED_TRANSITIONS: dict[_Status, set[_Status]] = {
     _Status.PROCESSING: {_Status.VALIDATION, _Status.FAILED},
     # VALIDATION is the review state; only the owner's upload request leaves it.
     _Status.VALIDATION: {_Status.UPLOAD, _Status.FAILED},
-    _Status.UPLOAD: {_Status.UPLOADED, _Status.FAILED},
-    _Status.UPLOADED: {_Status.COMPLETED},
-    # Terminal states — explicitly present with empty sets so they are not
-    # accidentally omitted from the map.
-    _Status.COMPLETED: set(),
+    # Back to review when no upload to a known DANDI server was asked for or done.
+    _Status.UPLOAD: {_Status.UPLOADED, _Status.VALIDATION, _Status.FAILED},
+    _Status.UPLOADED: {_Status.COMPLETED, _Status.VALIDATION},
+    # Terminal for the worker; the owner can still upload to the other DANDI server.
+    _Status.COMPLETED: {_Status.UPLOAD},
     _Status.FAILED: set(),
 }
 

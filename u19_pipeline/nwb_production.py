@@ -15,9 +15,7 @@ from typing import Any
 
 import datajoint as dj
 from u19_pipeline.nwb_export.credentials_crypto import decrypt_api_key, encrypt_api_key
-from u19_pipeline.nwb_export.dandi.eligibility import is_eligible_for_upload
-from u19_pipeline.nwb_export.dandi.instance import FLAG_NAME as DANDI_FLAG
-from u19_pipeline.nwb_export.dandi.instance import DandiServer, server_for
+from u19_pipeline.nwb_export.dandi.instance import DandiServer
 from u19_pipeline.nwb_export_enums import NwbExportStatusEnum
 
 schema = dj.schema(dj.config["custom"]["database.prefix"] + "nwb_production")
@@ -139,8 +137,8 @@ class DandiCredentials(dj.Manual):
     """
     Store user DANDI credentials for optional upload functionality.
 
-    API key is stored encrypted, with the DANDI server it belongs to
-    (``dandi_instance``). A key saved for another server is ignored.
+    One encrypted API key for each user and DANDI server. A key saved before keys
+    recorded their server has ``dandi_instance`` 'unknown' and is never used.
 
     Security note: In production, dandi_api_key should be encrypted via:
     - Application-level encryption (e.g., AES-256 with per-tenant keys)
@@ -150,9 +148,9 @@ class DandiCredentials(dj.Manual):
 
     definition = """
     user_id: VARCHAR(64)             # User identifier
+    dandi_instance: VARCHAR(16)      # DANDI server the key is for ('production' or 'sandbox')
     ---
     dandi_api_key=NULL: VARCHAR(256) # DANDI API key (AES-256-GCM encrypted)
-    dandi_instance=NULL: VARCHAR(16) # DANDI server the key is for ('production' or 'sandbox')
     dandi_username=NULL: VARCHAR(255) # DANDI account the key belongs to
     created_timestamp: DATETIME      # When credentials were created
     updated_timestamp=NULL: DATETIME # When credentials were last updated
@@ -164,18 +162,18 @@ class DandiRegisteredDandiset(dj.Manual):
     """
     Per-user registry of DANDI dandisets.
 
-    A user may register multiple dandisets (e.g. one per project).  Exactly one
-    can be flagged as the default, which is pre-selected in the job-submission
-    form.  The dandiset_id chosen at submission time is stored on NwbExportJobDandi.
+    A user may register multiple dandisets on each DANDI server (e.g. one per
+    project). One per server can be the default, which the upload form offers first.
+    The dandiset chosen for an upload is stored on NwbExportJobDandi.
     """
 
     definition = """
     user_id: VARCHAR(64)              # FK → DandiCredentials
+    dandi_instance: VARCHAR(16)       # DANDI server the dandiset is on
     dandiset_id: VARCHAR(32)          # DANDI dandiset ID, e.g. '000123'
     ---
     description=NULL: VARCHAR(256)    # Human-readable description
     is_default=0: BOOLEAN             # Whether this is the user's default dandiset
-    dandi_instance=NULL: VARCHAR(16)  # DANDI server the dandiset is on
     created_timestamp: DATETIME       # When this entry was registered
     """
 
@@ -183,18 +181,18 @@ class DandiRegisteredDandiset(dj.Manual):
 @schema
 class NwbExportJobDandi(dj.Manual):
     """
-    Link NWB export job to DANDI dandiset and asset.
+    The DANDI uploads of a job, at most one for each server.
 
-    Allows per-job override of default dandiset (user can choose different
-    dandisets for different exports). Tracks upload status and DANDI asset ID.
+    A file can go to the sandbox first and to the public archive later. The worker
+    uploads the row with ``upload_status`` 0, to the server and dandiset it names.
     """
 
     definition = """
     -> NwbExportJob
+    dandi_instance: VARCHAR(16)      # DANDI server the upload goes to
     ---
     dandiset_id: VARCHAR(32)         # DANDI dandiset ID for this job
-    dandi_instance=NULL: VARCHAR(16) # DANDI server the upload goes to
-    upload_status: TINYINT           # Status of DANDI upload
+    upload_status: TINYINT           # 0 requested, 1 uploaded
     dandi_asset_id=NULL: VARCHAR(64) # DANDI asset ID on upload success
     upload_timestamp=NULL: DATETIME   # When upload completed
     upload_error_message=NULL: VARCHAR(512)  # Error message if upload failed
@@ -403,24 +401,12 @@ def get_job_history(job_key: dict[str, Any]) -> list[dict[str, Any]]:
     return sorted(history, key=lambda x: x["status_timestamp"])
 
 
-def dandi_server() -> DandiServer:
-    """The DANDI server this database uploads to (``dandi_instance`` feature flag)."""
-    from u19_pipeline import lab
-
-    values = (lab.FeatureFlag & {"flag_name": DANDI_FLAG}).fetch("flag_value")
-    return server_for(values[0] if len(values) else None)
-
-
-def _on(server: DandiServer | None) -> str:
-    return (server or dandi_server()).name
-
-
 def save_dandi_api_key(
     user_id: str,
     api_key: str,
     *,
+    server: DandiServer,
     dandi_username: str | None = None,
-    server: DandiServer | None = None,
 ) -> None:
     """
     Persist (or replace) a user's encrypted DANDI API key for one server.
@@ -428,63 +414,43 @@ def save_dandi_api_key(
     Args:
         user_id: User identifier.
         api_key: Plaintext API key; encrypted before storage.
+        server: DANDI server the key is for.
         dandi_username: DANDI account the key belongs to, if verified.
-        server: DANDI server the key is for; the configured server by default.
     """
     now = datetime.now()
+    key = {"user_id": user_id, "dandi_instance": server.name}
     row = {
-        "user_id": user_id,
+        **key,
         "dandi_api_key": encrypt_api_key(api_key),
-        "dandi_instance": _on(server),
         "dandi_username": dandi_username,
     }
-    if DandiCredentials & {"user_id": user_id}:
+    if DandiCredentials & key:
         DandiCredentials().update1({**row, "updated_timestamp": now})
     else:
         DandiCredentials().insert1({**row, "created_timestamp": now})
 
 
-def get_dandi_api_key(user_id: str, server: DandiServer | None = None) -> str | None:
+def get_dandi_api_key(user_id: str, server: DandiServer) -> str | None:
     """The user's decrypted API key for *server*, or None if none is saved for it."""
     rows = (
-        DandiCredentials & {"user_id": user_id, "dandi_instance": _on(server)}
+        DandiCredentials & {"user_id": user_id, "dandi_instance": server.name}
     ).fetch("dandi_api_key")
     return decrypt_api_key(rows[0]) if len(rows) and rows[0] else None
 
 
-def get_dandi_api_key_masked(user_id: str) -> str | None:
-    """
-    Return a masked representation of the stored API key for safe UI display.
-
-    Returns ``None`` if no key is stored, otherwise the first 6 and last 4 characters.
-
-    Args:
-        user_id: User identifier.
-    """
-    try:
-        raw = get_dandi_api_key(user_id)
-    except Exception:
-        return None
-    if not raw:
-        return None
-    return "****" if len(raw) <= 10 else raw[:6] + "…" + raw[-4:]
-
-
-def list_user_dandisets(
-    user_id: str, server: DandiServer | None = None
-) -> list[dict[str, Any]]:
+def list_user_dandisets(user_id: str, server: DandiServer) -> list[dict[str, Any]]:
     """
     Return the dandisets *user_id* registered on *server*, default first.
 
     Args:
         user_id: User identifier.
-        server: DANDI server; the configured server by default.
+        server: DANDI server the dandiset is on.
 
     Returns:
         List of dicts with keys: dandiset_id, description, is_default, created_timestamp.
     """
     rows = (
-        DandiRegisteredDandiset & {"user_id": user_id, "dandi_instance": _on(server)}
+        DandiRegisteredDandiset & {"user_id": user_id, "dandi_instance": server.name}
     ).fetch(as_dict=True)
     return sorted(
         rows, key=lambda r: (not r.get("is_default", False), r["dandiset_id"])
@@ -502,9 +468,9 @@ def _clear_default(user_id: str, instance: str) -> None:
 def add_user_dandiset(
     user_id: str,
     dandiset_id: str,
+    server: DandiServer,
     description: str | None = None,
     is_default: bool = False,
-    server: DandiServer | None = None,
 ) -> None:
     """
     Register (or re-register) a dandiset on *server* for *user_id*.
@@ -517,9 +483,9 @@ def add_user_dandiset(
         dandiset_id: DANDI dandiset ID, e.g. ``'000123'``.
         description: Optional human-readable label, such as the dandiset title.
         is_default: Whether to make this the default dandiset.
-        server: DANDI server; the configured server by default.
+        server: DANDI server the dandiset is on.
     """
-    instance = _on(server)
+    instance = server.name
     row = {
         "user_id": user_id,
         "dandiset_id": dandiset_id,
@@ -534,87 +500,37 @@ def add_user_dandiset(
         DandiRegisteredDandiset().insert1(row, replace=True)
 
 
-def remove_user_dandiset(user_id: str, dandiset_id: str) -> None:
+def remove_user_dandiset(user_id: str, dandiset_id: str, server: DandiServer) -> None:
     """
-    Remove a registered dandiset for *user_id*.
+    Remove a dandiset *user_id* registered on *server*.
 
     Args:
         user_id: User identifier.
         dandiset_id: Dandiset ID to remove.
+        server: DANDI server the dandiset is on.
     """
     (
-        DandiRegisteredDandiset & {"user_id": user_id, "dandiset_id": dandiset_id}
+        DandiRegisteredDandiset
+        & {
+            "user_id": user_id,
+            "dandiset_id": dandiset_id,
+            "dandi_instance": server.name,
+        }
     ).delete_quick()
 
 
-def set_default_dandiset(
-    user_id: str, dandiset_id: str, server: DandiServer | None = None
-) -> None:
+def set_default_dandiset(user_id: str, dandiset_id: str, server: DandiServer) -> None:
     """
     Mark *dandiset_id* as the default for *user_id* on *server*.
 
     Args:
         user_id: User identifier.
         dandiset_id: Dandiset ID to set as default.
-        server: DANDI server; the configured server by default.
+        server: DANDI server the dandiset is on.
     """
-    instance = _on(server)
+    instance = server.name
     key = {"user_id": user_id, "dandiset_id": dandiset_id, "dandi_instance": instance}
     with DandiRegisteredDandiset.connection.transaction:
         target = (DandiRegisteredDandiset & key).fetch1("KEY")
         _clear_default(user_id, instance)
         DandiRegisteredDandiset().update1({**target, "is_default": 1})
-
-
-# ---------------------------------------------------------------------------
-# Legacy / compatibility wrappers
-# ---------------------------------------------------------------------------
-
-
-def set_dandi_credentials(
-    user_id: str,
-    api_key: str | None = None,
-    dandiset_id: str | None = None,
-) -> None:
-    """
-    Convenience wrapper: save an API key and optionally register a dandiset.
-
-    Args:
-        user_id: User identifier.
-        api_key: Plaintext DANDI API key.
-        dandiset_id: Optional dandiset ID to register as default.
-    """
-    server = dandi_server()
-    if api_key:
-        save_dandi_api_key(user_id, api_key, server=server)
-    if dandiset_id:
-        add_user_dandiset(user_id, dandiset_id, is_default=True, server=server)
-
-
-def get_dandi_credentials(user_id: str) -> tuple[str | None, str | None]:
-    """
-    Return (plaintext_api_key, default_dandiset_id) for *user_id* on the
-    configured server.
-
-    Returns (None, None) when no credentials are configured.
-    """
-    server = dandi_server()
-    try:
-        api_key = get_dandi_api_key(user_id, server)
-    except Exception:
-        api_key = None
-
-    dandisets = list_user_dandisets(user_id, server)
-    default_ds = dandisets[0]["dandiset_id"] if dandisets else None
-    return api_key, default_ds
-
-
-def can_upload_to_dandi(user_id: str) -> bool:
-    """
-    Return True if both an API key and at least one dandiset are configured.
-
-    Args:
-        user_id: User identifier.
-    """
-    api_key, dandiset_id = get_dandi_credentials(user_id)
-    return is_eligible_for_upload(api_key, dandiset_id)

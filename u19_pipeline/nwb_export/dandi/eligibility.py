@@ -21,7 +21,6 @@ from typing import Optional
 def is_eligible_for_upload(api_key: str | None, dandiset_id: str | None) -> bool:
     """Return ``True`` only when both *api_key* and *dandiset_id* are present.
 
-    Accepts the direct output of ``get_dandi_credentials(user_id)``.
 
     Args:
         api_key:     Decrypted DANDI API key string, or ``None``.

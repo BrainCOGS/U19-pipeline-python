@@ -21,7 +21,6 @@ from datetime import datetime
 from unittest.mock import MagicMock, patch
 
 import datajoint as dj
-import dbskip
 import pytest
 from datajoint import jobs as jobs_module
 
@@ -29,39 +28,6 @@ from u19_pipeline.nwb_export.dandi.instance import server_for
 from u19_pipeline.nwb_export_enums import NwbExportStatusEnum
 
 USER = "nwb_db_test"
-
-
-@pytest.fixture
-def nwb():
-    """``nwb_production`` on a throwaway database; never a lab database."""
-    host = dj.config["database.host"]
-    prefix = dj.config["custom"]["database.prefix"]
-    if host not in ("127.0.0.1", "localhost") or not prefix.startswith("u19_test_"):
-        message = f"these tests write rows; {prefix!r} on {host!r} is not throwaway"
-        if dbskip.run_db:
-            pytest.fail(message, pytrace=False)
-        pytest.skip(message)
-    from u19_pipeline import nwb_production
-
-    def clean():
-        jobs = nwb_production.NwbExportJob & {"user_id": USER}
-        for table in (
-            nwb_production.NwbExportModality,
-            nwb_production.NwbExportJobDandi,
-            nwb_production.NwbExportLogStatus,
-            nwb_production.NwbExportValidation,
-        ):
-            (table & jobs.proj()).delete_quick()
-        jobs.delete_quick()
-        for table in (
-            nwb_production.DandiCredentials,
-            nwb_production.DandiRegisteredDandiset,
-        ):
-            (table & {"user_id": USER}).delete_quick()
-
-    clean()
-    yield nwb_production
-    clean()
 
 
 def add_job(nwb, name="export", **fields):
@@ -183,47 +149,55 @@ class TestNwbExportModalityTable:
         assert set((nwb.NwbExportModality & job_key).fetch("modality_name")) == names
 
 
+PUBLIC, SANDBOX = server_for("production"), server_for("sandbox")
+
+
 @pytest.mark.db
 class TestDandiCredentialsTable:
     """DANDI keys and dandisets, which are kept per DANDI server."""
 
     @pytest.fixture(autouse=True)
-    def encryption_key(self, monkeypatch):
+    def _master_key(self, monkeypatch):
         monkeypatch.setenv("NWB_DANDI_KEY_HEX", "ab" * 32)
 
-    def test_store_dandi_credentials(self, nwb):
-        """A saved key and its dandiset come back for the same server."""
-        nwb.save_dandi_api_key(USER, "made-up-key", server=server_for("sandbox"))
-        nwb.DandiRegisteredDandiset.insert1(
-            {
-                "user_id": USER,
-                "dandiset_id": "000123",
-                "is_default": 1,
-                "dandi_instance": "sandbox",
-                "created_timestamp": datetime.now(),
-            }
-        )
-        assert nwb.get_dandi_api_key(USER, server_for("sandbox")) == "made-up-key"
-        saved = nwb.DandiRegisteredDandiset & {"user_id": USER, "is_default": 1}
-        assert saved.fetch1("dandiset_id") == "000123"
+    def test_a_user_has_one_key_for_each_server(self, nwb):
+        nwb.save_dandi_api_key(USER, "public-key", server=PUBLIC)
+        nwb.save_dandi_api_key(USER, "old-sandbox-key", server=SANDBOX)
+        nwb.save_dandi_api_key(USER, "sandbox-key", server=SANDBOX)
+        assert nwb.get_dandi_api_key(USER, PUBLIC) == "public-key"
+        assert nwb.get_dandi_api_key(USER, SANDBOX) == "sandbox-key"
+
+    @pytest.mark.parametrize("server", [PUBLIC, SANDBOX, None])
+    def test_a_key_is_never_used_with_another_server(self, nwb, server):
+        """Neither way round, nor when nobody recorded its server."""
+        nwb.save_dandi_api_key(USER, "made-up-key", server=server or SANDBOX)
+        if server is None:
+            key = {"user_id": USER, "dandi_api_key": "x", "dandi_instance": "unknown"}
+            (nwb.DandiCredentials & {"user_id": USER}).delete_quick()
+            nwb.DandiCredentials.insert1({**key, "created_timestamp": datetime.now()})
+        for other in {PUBLIC, SANDBOX} - {server}:
+            assert nwb.get_dandi_api_key(USER, other) is None
+
+    def test_one_dandiset_id_can_be_on_both_servers(self, nwb):
+        for server in (PUBLIC, SANDBOX):
+            nwb.add_user_dandiset(USER, "000123", server, server.name, is_default=True)
+        nwb.add_user_dandiset(USER, "000124", SANDBOX, is_default=True)
+        nwb.remove_user_dandiset(USER, "000123", SANDBOX)
+        [public] = nwb.list_user_dandisets(USER, PUBLIC)
+        assert (public["description"], public["is_default"]) == ("production", 1)
+        [sandbox] = nwb.list_user_dandisets(USER, SANDBOX)
+        assert sandbox["dandiset_id"] == "000124"
 
     def test_credentials_are_encrypted(self, nwb):
-        """The key itself never reaches the table."""
-        nwb.save_dandi_api_key(USER, "made-up-key", server=server_for("sandbox"))
+        """Only the ciphertext is stored."""
+        nwb.save_dandi_api_key(USER, "made-up-key", server=SANDBOX)
         stored = (nwb.DandiCredentials & {"user_id": USER}).fetch1("dandi_api_key")
         assert "made-up-key" not in stored
 
-    @pytest.mark.parametrize("instance", [None, "sandbox"])
-    def test_key_is_not_used_on_another_server(self, nwb, instance):
-        """A sandbox key, or one saved before servers were recorded, stays unused."""
-        nwb.save_dandi_api_key(USER, "made-up-key", server=server_for("sandbox"))
-        nwb.DandiCredentials.update1({"user_id": USER, "dandi_instance": instance})
-        assert nwb.get_dandi_api_key(USER, server_for("production")) is None
-
-    def test_missing_api_key_allowed(self, nwb):
+    def test_null_api_key_handling(self, nwb):
         row = {"user_id": USER, "dandi_api_key": None, "dandi_instance": "sandbox"}
         nwb.DandiCredentials.insert1({**row, "created_timestamp": datetime.now()})
-        assert nwb.get_dandi_api_key(USER, server_for("sandbox")) is None
+        assert nwb.get_dandi_api_key(USER, SANDBOX) is None
 
 
 @pytest.mark.db
@@ -329,6 +303,66 @@ class TestNwbExportHandler:
         handler.pipeline_handler_main()
         assert nwb.get_job_status(job)[0] == NwbExportStatusEnum.FAILED
         assert not nwb.schema.jobs & {"table_name": table}
+
+    @pytest.mark.parametrize(
+        ("status", "uploads", "expected"),
+        [
+            (4, [], 3),
+            (4, [("unknown", 0)], 3),  # chosen when submitted, before any review
+            (5, [("unknown", 0)], 3),
+            (5, [("unknown", 1)], 6),  # already sent by the first worker
+            (3, [("unknown", 0)], 3),
+        ],
+    )
+    def test_old_upload_choices_wait_for_review(
+        self, nwb, handler, monkeypatch, status, uploads, expected
+    ):
+        """No job uploads because of a dandiset saved without a server (#289)."""
+        upload = MagicMock()
+        monkeypatch.setattr(handler, "process_upload", upload)
+        job = add_job(nwb, status_id=status)
+        for server, done in uploads:
+            row = {"dandi_instance": server, "upload_status": done}
+            nwb.NwbExportJobDandi.insert1({**job, **row, "dandiset_id": "000111"})
+        handler.pipeline_handler_main()
+        handler.pipeline_handler_main()
+        assert nwb.get_job_status(job)[0] == expected
+        upload.assert_not_called()
+        if status in (4, 5) and expected == 3:
+            [entry] = nwb.get_job_history(job)
+            assert "Review the file" in entry["error_message"]
+
+    def test_an_old_job_gets_a_source_request(self, nwb, handler, monkeypatch):
+        """The request is saved, so a rerun and the jobs page see the same inputs."""
+        from u19_pipeline.automatic_job import nwb_export_handler as module
+
+        calls = []
+
+        def request_for_job(session, modalities, params):
+            calls.append(
+                (session["subject_fullname"], modalities[0]["numbers"], params)
+            )
+            return {"version": 3}
+
+        monkeypatch.setattr(module, "request_for_job", request_for_job)
+        params = "{'include_ephys': True, 'selected_ephys_jobs': [np.int64(5)]}"
+        job = add_job(nwb, export_parameters=params)
+        row = {"modality_name": "ephys", "modality_type": "processed"}
+        nwb.NwbExportModality.insert1({**job, **row, "probe_numbers": "[np.int64(5)]"})
+        module._adopt_old_job((nwb.NwbExportJob & job).fetch1())
+        chosen = {"include_ephys": True, "selected_ephys_jobs": [5]}
+        assert calls == [("test_mouse", [5], chosen)]
+        saved = (nwb.NwbExportJob & job).fetch1()
+        assert saved["source_request"] == {"version": 3}
+        name = f"NWB/{nwb.schema.database}/{job['nwb_job_id']}.nwb"
+        assert saved["output_filepath"].endswith(name)
+
+    def test_jobs_that_name_their_inputs_are_left_alone(self, nwb, handler):
+        from u19_pipeline.automatic_job import nwb_export_handler as module
+
+        job = add_job(nwb, export_parameters="{'virmen_file': '/x.mat'}")
+        module._adopt_old_job((nwb.NwbExportJob & job).fetch1())
+        assert (nwb.NwbExportJob & job).fetch1("source_request") is None
 
     def test_until_idle_leaves_jobs_in_review(self, nwb, handler, monkeypatch):
         """The cron run takes a job through every worker stage, then stops."""

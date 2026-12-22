@@ -331,10 +331,11 @@ def with_imaging_modality(export_params: dict, modalities: list) -> dict:
     if not imaging:
         return export_params
     kinds = {
-        int(DataModalityTypeEnum.IMAGING_RAW): "raw",
-        int(DataModalityTypeEnum.IMAGING_PROCESSED): "suite2p",
+        str(int(DataModalityTypeEnum.IMAGING_RAW)): "raw",
+        str(int(DataModalityTypeEnum.IMAGING_PROCESSED)): "suite2p",
+        "processed": "suite2p",
     }
-    wanted = {kinds.get(int(m.get("modality_type") or 0), "raw") for m in imaging}
+    wanted = {kinds.get(str(m.get("modality_type")), "raw") for m in imaging}
     if len(wanted) > 1:
         raise NotImplementedError(
             "Raw and processed imaging are two NWB files; submit them as two jobs."

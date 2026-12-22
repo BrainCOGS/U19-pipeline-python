@@ -207,9 +207,10 @@ class TestImagingModality:
             "fov_numbers": [0, 1],
         }
 
-    def test_processed_modality_asks_for_suite2p(self):
+    @pytest.mark.parametrize("kind", [5, "5", "processed"])
+    def test_processed_modality_asks_for_suite2p(self, kind):
         params = conversion.with_imaging_modality(
-            {}, [{"modality_name": "imaging", "modality_type": 5}]
+            {}, [{"modality_name": "imaging", "modality_type": kind}]
         )
         assert params["imaging_data"] == "suite2p"
 

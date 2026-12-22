@@ -86,6 +86,15 @@ class TestAllowedTransitions:
     def test_upload_to_failed(self):
         assert self.is_valid(self.S.UPLOAD, self.S.FAILED)
 
+    def test_unsent_uploads_go_back_to_review(self):
+        """A job without a request to a known DANDI server waits for its owner."""
+        assert self.is_valid(self.S.UPLOAD, self.S.VALIDATION)
+        assert self.is_valid(self.S.UPLOADED, self.S.VALIDATION)
+
+    def test_completed_to_upload(self):
+        """A file on one DANDI server can still go to the other."""
+        assert self.is_valid(self.S.COMPLETED, self.S.UPLOAD)
+
     def test_uploaded_to_completed(self):
         """UPLOADED → COMPLETED after asset ID persisted (FR-027 / I2 fix)."""
         assert self.is_valid(self.S.UPLOADED, self.S.COMPLETED)

@@ -66,9 +66,13 @@ width) and `error_exception` (4095 chars).
 | QUEUED → DATA_VALIDATION | `process_data_validation` (`:191-264`) | For each row in `NwbExportModality` for this job, branch on `modality_name` and call that modality's `validate_*_data_exists` function. | Any modality's validator returns `(False, msg)`, or raises — becomes `ValueError`, caught, job → `FAILED`. |
 | DATA_VALIDATION → PROCESSING | `process_nwb_conversion` (`:266-324`) | Parses `export_parameters`, resolves input paths (`resolve_input_paths`), calls `run_conversion_to_file` (shared with the CLI — see §1.3), writes `actual_file_size_gb`. | Missing/unresolvable source files, converter exceptions (including cross-repo `tank_lab_to_nwb` errors — see §5), disk write failures. |
 | PROCESSING → VALIDATION | `process_validation` (`:326-457`) | Opens the written NWB file with `h5py` and checks it has top-level keys; if `nwbinspector` is importable, runs `inspect_nwbfile` and counts errors/warnings. Inserts (or replaces) one `NwbExportValidation` row. | HDF5 won't open, or NWB Inspector reports `ERROR`-importance messages. `nwbinspector` not being installed is *not* a failure — it's skipped and `nwb_inspector_passed` is left `True`. If the Inspector itself crashes, the job still goes to review but `nwb_inspector_passed` is `False`. |
-| VALIDATION → UPLOAD | the website (NWB Export Jobs page) | The owner reviews the file, picks one of their registered dandisets, and requests the upload. Not a worker stage. | — |
-| UPLOAD → UPLOADED | `process_upload` | Reads the job's `NwbExportJobDandi` row, checks it targets the configured DANDI server, decrypts the owner's API key for that server, and uploads into the dandiset's draft via `DandiUploadClient`. | No dandiset row, a row for another server, no saved API key, or the DANDI client raising (for example a key that does not own the dandiset). The message is also stored in `upload_error_message`. |
+| VALIDATION → UPLOAD | the website (NWB Export Jobs page) | The owner reviews the file, picks a DANDI server and one of their dandisets on it, and requests the upload. Not a worker stage. | — |
+| UPLOAD → UPLOADED | `process_upload` | Reads the job's `NwbExportJobDandi` row, takes the DANDI server recorded there, decrypts the owner's API key for that server, and uploads into the dandiset's draft via `DandiUploadClient`. | No saved API key for that server, or the DANDI client raising (for example a key that does not own the dandiset). The message is also stored in `upload_error_message`. |
 | UPLOADED → COMPLETED | inline in `pipeline_handler_main` (`:125-131`) | No-op finalize; upload already succeeded. | Not expected to fail. |
+
+A job in UPLOAD without a request to a known server, or in UPLOADED without a finished
+upload, goes back to VALIDATION. A COMPLETED job can go to UPLOAD again, for the server
+it was not sent to.
 
 Note on `process_upload`'s recorded asset id: the neuroconv/DANDI upload
 client returns organized file paths, not a DANDI asset ID, so

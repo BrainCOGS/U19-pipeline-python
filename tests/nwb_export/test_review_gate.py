@@ -61,6 +61,11 @@ def _run_pass(worker, monkeypatch, status):
     """One queue pass over a single job; returns the stages run and new statuses."""
     jobs = FakeQueue([{"nwb_job_id": 1, "status_id": int(status)}])
     monkeypatch.setattr(worker.nwb_production, "active_jobs", lambda: jobs)
+    uploads = [
+        {"dandiset_id": "000123", "dandi_instance": "sandbox", "upload_status": done}
+        for done in (0, 1)
+    ]
+    monkeypatch.setattr(worker, "_dandi_uploads", lambda _job: uploads)
     ran, moved = [], []
     for stage in STAGES:
         monkeypatch.setattr(
@@ -96,49 +101,64 @@ def test_only_a_requested_upload_uploads(worker, monkeypatch):
     assert uploading == [Status.UPLOAD]
 
 
-@pytest.mark.parametrize(
-    ("requested", "message"),
-    [
-        ([], "No DANDI dandiset was chosen"),
-        ([{"dandiset_id": "000123", "dandi_instance": None}], "requested for the None"),
-        (
-            [{"dandiset_id": "000123", "dandi_instance": "production"}],
-            "uploads to sandbox",
-        ),
-    ],
-)
-def test_upload_needs_a_dandiset_on_this_server(
-    worker, monkeypatch, requested, message
-):
+def _upload(worker, monkeypatch, rows):
+    """process_upload with these DANDI rows and a key saved for each server."""
     client = MagicMock()
     monkeypatch.setattr(upload_client, "DandiUploadClient", client)
     tables = worker.nwb_production
-    tables.dandi_server.return_value = SERVERS["sandbox"]
-    row = tables.NwbExportJobDandi.__and__.return_value
-    row.fetch.return_value = requested
+    tables.NwbExportJobDandi.__and__.return_value.fetch.return_value = [
+        {
+            "dandiset_id": f"00000{number}",
+            "upload_status": done,
+            "dandi_instance": server,
+        }
+        for number, (server, done) in enumerate(rows, start=1)
+    ]
+    tables.get_dandi_api_key.side_effect = lambda _user, server: f"{server.name}-key"
+    job = {"nwb_job_id": 1, "user_id": "tester", "output_filepath": __file__}
+    return worker.NwbExportHandler.process_upload(job), client
 
-    ok, error = worker.NwbExportHandler.process_upload(
-        {"nwb_job_id": 1, "user_id": "tester", "output_filepath": "/x.nwb"}
-    )
 
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [],
+        [(None, 0)],
+        [("unknown", 0)],
+        [("staging", 0)],
+        [("sandbox", 1)],
+        [("sandbox", 0), ("production", 0)],
+    ],
+)
+def test_upload_needs_one_request_to_a_known_server(worker, monkeypatch, rows):
+    (ok, error), client = _upload(worker, monkeypatch, rows)
     assert not ok
-    assert message in error["error_message"]
+    assert "known DANDI server" in error["error_message"]
     client.assert_not_called()
 
 
-def test_upload_goes_to_the_chosen_dandiset(worker, monkeypatch):
+@pytest.mark.parametrize("server", ["sandbox", "production"])
+def test_upload_uses_the_recorded_server_and_its_key(worker, monkeypatch, server):
+    """An upload finished on the other server changes nothing."""
+    other = {"sandbox": "production", "production": "sandbox"}[server]
+    rows = [(other, 1), ("unknown", 0), (server, 0)]
+    (ok, _), client = _upload(worker, monkeypatch, rows)
+    assert ok
+    client.assert_called_once_with(
+        api_key=f"{server}-key", dandiset_id="000003", sandbox=server == "sandbox"
+    )
+    recorded = worker.nwb_production.NwbExportJobDandi.return_value.update1.call_args
+    assert recorded.args[0]["dandi_instance"] == server
+
+
+def test_a_key_of_the_other_server_is_not_used(worker, monkeypatch):
+    worker.nwb_production.get_dandi_api_key = lambda _user, _server: None
     client = MagicMock()
     monkeypatch.setattr(upload_client, "DandiUploadClient", client)
-    tables = worker.nwb_production
-    tables.dandi_server.return_value = SERVERS["sandbox"]
-    tables.get_dandi_api_key.return_value = "key"
-    tables.NwbExportJobDandi.__and__.return_value.fetch.return_value = [
-        {"dandiset_id": "000123", "dandi_instance": "sandbox"}
-    ]
-
-    ok, _ = worker.NwbExportHandler.process_upload(
-        {"nwb_job_id": 1, "user_id": "tester", "output_filepath": "/x.nwb"}
-    )
-
-    assert ok
-    client.assert_called_once_with(api_key="key", dandiset_id="000123", sandbox=True)
+    row = {"dandiset_id": "000001", "upload_status": 0, "dandi_instance": "production"}
+    monkeypatch.setattr(worker, "_dandi_uploads", lambda _job: [row])
+    job = {"nwb_job_id": 1, "user_id": "tester", "output_filepath": __file__}
+    ok, error = worker.NwbExportHandler.process_upload(job)
+    assert not ok
+    assert "No DANDI (public archive) API key" in error["error_message"]
+    client.assert_not_called()

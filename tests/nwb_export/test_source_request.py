@@ -199,7 +199,7 @@ def test_older_requests_still_export_all_raw_data(tmp_path, version):
     assert sources.raw == ("ap", "lf")
     assert (sources.sorted_units, sources.suite2p, sources.stopped_early) == (
         {},
-        None,
+        [],
         False,
     )
 
@@ -285,7 +285,7 @@ def test_a_request_can_name_a_suite2p_folder(tmp_path):
     for chosen in (job, planes.parent, planes):
         request = _imaging_request(tmp_path, raw=False, suite2p=str(chosen))
         sources = _resolve(request, tmp_path)
-        assert (sources.raw, sources.suite2p) == ((), planes)
+        assert (sources.raw, sources.suite2p) == ((), [planes])
         assert sources.tiffs == [tmp_path / "a.tif"]  # still needed for the clock
 
     assert _resolve(_imaging_request(tmp_path), tmp_path).raw == ("tiff",)

@@ -2,10 +2,10 @@
 
 The website queues export jobs, and a worker on u19proc converts them. Both parts are
 installed switched off: the website pages need the `nwb_export` flag, and the worker's
-cron line is commented out in `u19_pipeline/automatic_job/crontab_example`. Nothing is
+cron line (every 15 minutes) is commented out in `u19_pipeline/automatic_job/crontab_example`. Nothing is
 exported or uploaded until a user asks for it on the website.
 
-Do steps 1 to 6 with the test database (`u19_test_`) first, then with production
+Do steps 1 to 7 with the test database (`u19_test_`) first, then with production
 (`u19_`).
 
 ## Before you start
@@ -33,14 +33,17 @@ Do steps 1 to 6 with the test database (`u19_test_`) first, then with production
    uv run --python 3.13 --extra nwb python -m scripts.upgrade_nwb_source_queue --schema u19_nwb_production --apply
    ```
 
-   Existing rows keep their values. DANDI keys and dandisets saved before the upgrade
-   must be entered again, because they don't say which DANDI server they belong to.
-3. **Check for old jobs.** The worker processes every unfinished job, old ones included.
-   Mark any that should not run as failed (`nwb_production.update_job_status`).
+   Existing rows keep their values. DANDI keys, dandisets and upload rows now name their
+   DANDI server; rows from before the upgrade get `unknown`. Users enter those keys and
+   dandisets again, once for each server they use.
+3. **List the old jobs**, unfinished and failed. Keep the list for step 7.
 
    ```python
    nwb_production.active_jobs() - {"status_id": 3}
+   nwb_production.NwbExportJob & {"status_id": -1}
    ```
+
+   Don't change them. The worker carries unfinished ones to review.
 4. **Deploy the worker.** Merge this repository first, because an older worker refuses the
    newer requests (version 3). As `u19prod`:
 
@@ -56,7 +59,7 @@ Do steps 1 to 6 with the test database (`u19_test_`) first, then with production
    second copy.
 5. **Deploy the website** with `NWB_DANDI_KEY_HEX` in its `.env`. `compose.yml` mounts
    the data read-only.
-6. **Set the flags.** The website picks them up within a minute.
+6. **Set the flag.** The website picks it up within a minute.
 
    ```python
    from u19_pipeline import lab
@@ -64,11 +67,13 @@ Do steps 1 to 6 with the test database (`u19_test_`) first, then with production
    lab.FeatureFlag.insert1(
        {"flag_name": "nwb_export", "flag_value": "enabled"}, replace=True
    )
-   # Only when uploads should go to the public archive. Without this row they go to the sandbox:
-   lab.FeatureFlag.insert1(
-       {"flag_name": "dandi_instance", "flag_value": "production"}, replace=True
-   )
    ```
+7. **Finish the old jobs.** After the next cron runs, the unfinished ones from step 3 should
+   be "Ready for review (3)". A job whose upload had already finished becomes "Completed (6)".
+   No old job uploads by itself, even if a dandiset was chosen when it was submitted.
+   Then have their owners use **Rerun job** on the failed ones. Look at the error of any
+   that fail again. Some must be queued again on **NWB Export**, for example a job that
+   listed several sortings of one probe; its error says so.
 
 ## Check that it works
 
@@ -80,15 +85,17 @@ Do steps 1 to 6 with the test database (`u19_test_`) first, then with production
 - The job's page lists the messages from the file check.
 - `~/log/cronlog_nwb_export` has no traceback, and
   `nwb_production.schema.jobs` is empty between runs.
-- On the test database, leave `dandi_instance` unset and upload one file to a sandbox
-  dandiset.
+- In **DANDI settings**, choose "DANDI sandbox (testing)", save a sandbox key and add a
+  sandbox dandiset. Then upload one reviewed file to it. The same file can still go to
+  "DANDI (public archive)" afterwards.
 
 ## Rolling back
 
 1. Set `nwb_export` to `disabled`. The pages disappear within a minute; queued jobs stay.
 2. Comment out the cron line. A running conversion can finish, or be killed: the next
    run clears its reservation, and its job continues from its last status.
-3. If needed, redeploy the previous website and worker. The upgrade's new columns are
-   optional, so the older code can run on the upgraded tables. An older worker fails jobs that
-   were queued with version 3; rerun them once the newer one is back. The upgrade dropped the session
-   foreign key; only the backup restores that, without any jobs added since.
+3. If needed, redeploy the previous website and worker. They can still queue and convert on
+   the upgraded tables, but must not be used for DANDI: the server is now part of those
+   tables' keys. An older worker fails jobs that were queued with version 3; rerun them once
+   the newer one is back. Only the backup restores the old keys and the session foreign
+   key, without any jobs added since.

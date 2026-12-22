@@ -76,7 +76,7 @@ none of them, and still export all raw data.
 |---|---|
 | `raw` | Electrophysiology: the bands to write, any of `["ap", "lf"]`. Imaging: `true` or `false`. Missing means all raw data. |
 | `sorted` | Electrophysiology: one sorter folder per probe, `{"imec0": "<folder>"}`. The folder holds `spike_times.npy`, or has one child that does. Units go through the converter's `convert_to_file`, with the labels of a `bombcell*` folder beside the sorting. |
-| `suite2p` | Imaging: one Suite2p output folder, through the converter's `convert_suite2p`. The TIFFs are still read, for the frame times. |
+| `suite2p` | Imaging: a Suite2p output folder, or a list of them, through the converter's `convert_suite2p`. The TIFFs are still read, for the frame times. |
 | `stopped_early` | Imaging: the user confirmed that TIFFs which look incomplete are the whole acquisition. Set only by a rerun, see below. |
 
 A request needs raw data, processed results, or both, with these limits:
@@ -106,30 +106,39 @@ sets `stopped_early`, and the job log and the file's `notes` record it.
 A validated job stops at status 3 (VALIDATION, shown as "Ready for review")
 with its file on disk. On the NWB Export Jobs page the owner saves a DANDI API
 key and registers dandisets they own in DANDI settings, then uses "Upload to
-DANDI" on the job. That records `NwbExportJobDandi` (dandiset, server,
+DANDI" on the job. That records `NwbExportJobDandi` (server, dandiset,
 `upload_status=0`) and moves the job to UPLOAD in one transaction. The worker
 uploads into the dandiset's draft, then moves the job to UPLOADED and COMPLETED.
 Creating dandisets, embargo, metadata and publishing stay on the DANDI website.
 
-The `dandi_instance` row in `lab.FeatureFlag` picks the DANDI server for the
-whole database: `production` or `sandbox`, with the sandbox used when the row
-is missing. Users never choose it. Keys, registered dandisets and upload
-requests record the server they belong to, and rows for another server are
-ignored, so a sandbox key or dandiset ID is never sent to production. The
-website encrypts keys with the same `NWB_DANDI_KEY_HEX` master key as the
-worker, so both containers need that variable.
+The owner chooses the server for every key, dandiset and upload: "DANDI (public
+archive)" (`production`) or "DANDI sandbox (testing)" (`sandbox`). There is no default.
+`dandi_instance` is part of the primary key of `DandiCredentials`,
+`DandiRegisteredDandiset` and `NwbExportJobDandi`, so a user has one key per server and a
+job can have one upload per server. The worker uses only the server recorded for the
+upload, with the key saved for that server. A missing or unknown server is never sent;
+the job goes back to review.
 
-Run `scripts/upgrade_nwb_source_queue.py` to add the server columns to an
-existing schema. Keys saved before the upgrade have no server and must be saved
-again.
+After an upload to one server, the owner can send the same file to the other
+(COMPLETED → UPLOAD). A second upload to the same server is refused.
 
-Manual sources are available to signed-in lab users under the shared Data root.
-The root check is a filesystem boundary. DataJoint ownership checks apply to
-registered selections. Manual sources may contain work without discoverable
-ownership, and lab storage permissions should reflect who may export that work.
-The worker checks alignment and rechecks paths when it runs, so missing or
-incompatible inputs result in a failed job. It does not make immutable copies
-of the source data.
+The website encrypts keys with the same `NWB_DANDI_KEY_HEX` master key as the worker, so
+both need the same value.
+
+`scripts/upgrade_nwb_source_queue.py` changes the keys of an existing schema. Rows
+without a server get `unknown`, which matches no server, so those keys and dandisets
+must be entered again.
+
+## Jobs from the first job page
+
+Those jobs have no `source_request`. The worker builds one (version 3) from the job's
+session, its modality rows and the selected processing jobs, saves it, and continues from
+the job's current status (`u19_pipeline/nwb_export/old_jobs.py`). It refuses a job that
+lists several results for one probe or field of view, or both ephys and imaging, instead
+of guessing. Jobs that name their inputs in `export_parameters` keep the session-based path.
+
+That page stored a dandiset when a job was submitted, before anyone reviewed the file.
+Such a choice never starts an upload: the job waits in review.
 
 ## What the website path leaves out
 
@@ -139,6 +148,6 @@ The converter can do more than the queue asks of it:
 |---|---|
 | Recordings that stop during the last trial | The converter refuses a trial whose iterations have no time. It needs a rule for cropping that trial, and the file must say it was cropped. |
 | GLM-HMM states, laser TTL checks, photostimulation | These read analysis files that each lab member keeps in their own format. Convert these sessions with the converter's command line. |
-| Suite2p output split over several folders | Mesoscope recordings have one folder per field of view, and a request carries one folder. The converter accepts several, so the request can become a list. |
+| Suite2p output split over several folders | Mesoscope recordings have one folder per field of view. The request and the worker accept a list, but the page offers one folder. |
 | Raw data of all probes with units of some | The converter writes raw data only for sorted probes. Export the units and the raw data as two jobs. |
 | A choice of bombcell folder | The converter refuses a sorting with several `bombcell*` folders beside it. |

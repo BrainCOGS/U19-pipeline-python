@@ -33,7 +33,8 @@ class Sources(NamedTuple):
     # What to write: SpikeGLX bands, or ("tiff",) for ScanImage pixels.
     raw: tuple[str, ...] = ()
     sorted_units: dict[str, Path] = {}
-    suite2p: Path | None = None
+    # Several only for a recording whose fields were processed separately.
+    suite2p: list[Path] = []
     # The user's word that TIFFs which look incomplete are the whole acquisition.
     stopped_early: bool = False
 
@@ -142,10 +143,18 @@ def _sorted_units(selected: dict, root: Path) -> dict[str, Path]:
     return folders
 
 
-def _suite2p_folder(selected: dict, root: Path) -> Path | None:
-    if selected.get("suite2p") is None:
-        return None
-    folder = _processed_folder(selected["suite2p"], root)
+def _suite2p_folders(selected: dict, root: Path) -> list[Path]:
+    chosen = selected.get("suite2p")
+    if chosen is None:
+        return []
+    return [
+        _suite2p_folder(value, root)
+        for value in (chosen if isinstance(chosen, list) else [chosen])
+    ]
+
+
+def _suite2p_folder(value: object, root: Path) -> Path:
+    folder = _processed_folder(value, root)
     for pattern in ("plane0", "suite2p/plane0", "*/suite2p/plane0", "*/plane0"):
         found = [path.parent for path in folder.glob(pattern) if path.is_dir()]
         if len(found) == 1:
@@ -182,7 +191,7 @@ def resolve_sources(request: dict, *, root: Path = DATA_ROOT) -> Sources:
     if type(stopped_early) is not bool:
         raise ValueError("Confirm that the acquisition was stopped early with true.")
     sorted_units = _sorted_units(selected, root) if modality != "imaging" else {}
-    suite2p = _suite2p_folder(selected, root) if modality == "imaging" else None
+    suite2p = _suite2p_folders(selected, root) if modality == "imaging" else []
     if not (raw or sorted_units or suite2p):
         raise ValueError("Choose raw data, processed results, or both.")
     if modality == "electrophysiology":
@@ -430,16 +439,23 @@ def _convert_imaging(sources: Sources, output: Path, metadata: dict) -> None:
 
 def _run_imaging_converter(sources: Sources, output: Path, metadata: dict):
     options = {"metadata": metadata, "allow_incomplete": sources.stopped_early}
-    if sources.suite2p is None:
+    if not sources.suite2p:
         from tank_lab_to_nwb.imaging.convert import convert_session  # type: ignore[ty:import-not-found]  # NWB extra.
 
         _ensure_disk_space(output, sources.tiffs)
         return convert_session(sources.behavior, sources.tiffs, output, **options)
     from tank_lab_to_nwb.imaging.suite2p import convert_suite2p  # type: ignore[ty:import-not-found]  # NWB extra.
 
-    _ensure_disk_space(output, sources.suite2p.glob("plane*/*.npy"))
+    folders = sources.suite2p
+    _ensure_disk_space(
+        output, [path for folder in folders for path in folder.glob("plane*/*.npy")]
+    )
     return convert_suite2p(
-        sources.behavior, sources.tiffs, sources.suite2p, output, **options
+        sources.behavior,
+        sources.tiffs,
+        folders if len(folders) > 1 else folders[0],
+        output,
+        **options,
     )
 
 

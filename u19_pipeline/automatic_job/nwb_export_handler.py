@@ -7,6 +7,8 @@ the pipeline stages: data validation, NWB conversion, and validation.
 
 import ast
 import json
+import os
+import re
 import time
 import traceback
 from datetime import datetime
@@ -16,8 +18,11 @@ import u19_pipeline.automatic_job.params_config as config
 import u19_pipeline.utils.slack_utils as slack_utils
 from u19_pipeline import acquisition, nwb_production
 from u19_pipeline.nwb_export.conversion import with_imaging_modality
+from u19_pipeline.nwb_export.dandi.instance import SERVERS
+from u19_pipeline.nwb_export.old_jobs import EXPLICIT_INPUTS, lab_path, request_for_job
 from u19_pipeline.nwb_export.reservation import reserve_queue_pass
 from u19_pipeline.nwb_export.source_request import (
+    DATA_ROOT,
     convert_sources,
     job_output,
     resolve_sources,
@@ -36,6 +41,11 @@ def _job_output(job: dict) -> Path:
     return job_output(job, queue_schema=nwb_production.schema.database)
 
 
+def _literal(raw: str):
+    # str() of numpy numbers, as the first job page stored them, is "np.int64(5)".
+    return ast.literal_eval(re.sub(r"np\.\w+\(([^()]*)\)", r"\1", raw))
+
+
 def _parse_number_list(raw) -> list:
     """
     Parse a probe_numbers / fov_numbers value into a list of ints.
@@ -51,7 +61,7 @@ def _parse_number_list(raw) -> list:
         return list(json.loads(raw))
     except (ValueError, TypeError):
         try:
-            return list(ast.literal_eval(raw))
+            return list(_literal(raw))
         except (ValueError, SyntaxError, TypeError):
             return []
 
@@ -71,15 +81,85 @@ def _parse_export_params(raw) -> dict:
         return dict(json.loads(raw))
     except (ValueError, TypeError):
         try:
-            return dict(ast.literal_eval(raw))
+            return dict(_literal(raw))
         except (ValueError, SyntaxError, TypeError):
             return {}
+
+
+def _adopt_old_job(job: dict) -> None:
+    """Give a job of the first job page the source request it stands for.
+
+    That page stored no input paths. Jobs that name their inputs in
+    ``export_parameters`` keep the session-based conversion.
+    """
+    if job.get("source_request") is not None:
+        return
+    params = _parse_export_params(job.get("export_parameters"))
+    if EXPLICIT_INPUTS & set(params) or os.environ.get("NWB_EXPORT_DATA_ROOT"):
+        return
+    key = {"nwb_job_id": job["nwb_job_id"]}
+    modalities = [
+        {
+            **row,
+            "numbers": _parse_number_list(
+                row.get("probe_numbers") or row.get("fov_numbers")
+            ),
+        }
+        for row in (nwb_production.NwbExportModality & key).fetch(as_dict=True)
+    ]
+    session = {field: job[field] for field in acquisition.Session().primary_key}
+    schema = str(nwb_production.schema.database)
+    adopted = {
+        "source_request": request_for_job(session, modalities, params),
+        "output_filepath": str(
+            DATA_ROOT / "Processed" / "NWB" / schema / f"{job['nwb_job_id']}.nwb"
+        ),
+    }
+    nwb_production.NwbExportJob().update1({**key, **adopted})
+    job.update(adopted)
+
+
+def _find_old_output(job: dict) -> Path:
+    """The file of a session-based job, whose path may be of the website's mount."""
+    path = Path(job["output_filepath"])
+    if not path.exists() and lab_path(str(path)).exists():
+        path = lab_path(str(path))
+        nwb_production.NwbExportJob().update1(
+            {"nwb_job_id": job["nwb_job_id"], "output_filepath": str(path)}
+        )
+    return path
+
+
+def _dandi_uploads(job: dict) -> list[dict]:
+    key = {"nwb_job_id": job["nwb_job_id"]}
+    return (nwb_production.NwbExportJobDandi & key).fetch(as_dict=True)
+
+
+def _requested_uploads(job: dict) -> list[dict]:
+    """Uploads the owner asked for on the website, which records a known server.
+
+    The first job page saved a dandiset, without a server, when a job was submitted.
+    That was before anyone reviewed the file, so it does not count.
+    """
+    return [
+        row
+        for row in _dandi_uploads(job)
+        if row["upload_status"] == 0 and row["dandi_instance"] in SERVERS
+    ]
+
+
+def _back_to_review(reason: str) -> tuple[int, dict]:
+    """The status and log entry of a job whose owner still has to ask for an upload."""
+    return int(NwbExportStatusEnum.VALIDATION), {
+        "error_message": f"{reason} Review the file, then choose where to upload it.",
+        "error_exception": None,
+    }
 
 
 def _source_request(job: dict) -> dict | None:
     request = job.get("source_request")
     if request is None:
-        return None  # Existing jobs use the original session-based path.
+        return None  # Jobs that name their inputs use the original session-based path.
     if not isinstance(request, dict):
         raise TypeError("The job has no source snapshot.")
     return request
@@ -186,6 +266,20 @@ class NwbExportHandler:
                         int(NwbExportStatusEnum.VALIDATION) if success else failed
                     )
 
+                elif current_status == int(
+                    NwbExportStatusEnum.UPLOAD
+                ) and not _requested_uploads(job):
+                    next_status, error_info = _back_to_review(
+                        "This upload has no DANDI server recorded, so it was not sent."
+                    )
+
+                elif current_status == int(NwbExportStatusEnum.UPLOADED) and not any(
+                    row["upload_status"] == 1 for row in _dandi_uploads(job)
+                ):
+                    next_status, error_info = _back_to_review(
+                        "No finished upload is recorded for this job."
+                    )
+
                 elif current_status == int(NwbExportStatusEnum.UPLOAD):
                     success, error_info = NwbExportHandler.process_upload(job)
                     next_status = (
@@ -273,6 +367,7 @@ class NwbExportHandler:
         try:
             print(f"Validating data for job {job['nwb_job_id']}...")
 
+            _adopt_old_job(job)
             request = _source_request(job)
             if request is not None:
                 _job_output(job)
@@ -377,6 +472,7 @@ class NwbExportHandler:
         try:
             print(f"Converting data to NWB for job {job['nwb_job_id']}...")
 
+            _adopt_old_job(job)
             request = _source_request(job)
             if request is not None:
                 from u19_pipeline.nwb_export.conversion import (
@@ -456,10 +552,8 @@ class NwbExportHandler:
         try:
             print(f"Validating NWB file for job {job['nwb_job_id']}...")
 
-            output_path = Path(job["output_filepath"])
             source_job = _source_request(job) is not None
-            if source_job:
-                output_path = _job_output(job)
+            output_path = _job_output(job) if source_job else _find_old_output(job)
             if not output_path.exists():
                 raise FileNotFoundError(f"NWB file not found: {output_path}")
 
@@ -594,8 +688,8 @@ class NwbExportHandler:
 
         The website moves a job from VALIDATION (ready for review) to UPLOAD
         only after recording the chosen dandiset in NwbExportJobDandi. The
-        upload uses the owner's API key for the configured DANDI server and goes
-        into the dandiset's draft; publishing stays on the DANDI website.
+        upload goes to the server recorded there, with the owner's API key for that
+        server, into the dandiset's draft; publishing stays on the DANDI website.
 
         Args:
             job: Job record dictionary
@@ -604,18 +698,21 @@ class NwbExportHandler:
             Tuple of (success, error_info)
         """
         error_info = {"error_message": None, "error_exception": None}
-        job_pk = {"nwb_job_id": job["nwb_job_id"]}
+        upload_pk = None
         try:
-            server = nwb_production.dandi_server()
-            requested = (nwb_production.NwbExportJobDandi & job_pk).fetch(as_dict=True)
-            if not requested:
-                raise RuntimeError("No DANDI dandiset was chosen for this job.")
-            dandiset_id = requested[0]["dandiset_id"]
-            if requested[0]["dandi_instance"] != server.name:
+            requested = _requested_uploads(job)
+            if len(requested) != 1:
                 raise RuntimeError(
-                    f"The upload was requested for the {requested[0]['dandi_instance']} "
-                    f"DANDI server, but this database uploads to {server.name}."
+                    f"This job has {len(requested)} requested uploads to a known DANDI "
+                    "server, not one."
                 )
+            [request] = requested
+            server = SERVERS[request["dandi_instance"]]
+            dandiset_id = request["dandiset_id"]
+            upload_pk = {
+                "nwb_job_id": job["nwb_job_id"],
+                "dandi_instance": server.name,
+            }
             api_key = nwb_production.get_dandi_api_key(job["user_id"], server)
             if not api_key:
                 raise RuntimeError(
@@ -625,7 +722,7 @@ class NwbExportHandler:
             output_path = (
                 _job_output(job)
                 if _source_request(job) is not None
-                else Path(job["output_filepath"])
+                else _find_old_output(job)
             )
 
             from u19_pipeline.nwb_export.dandi.upload_client import DandiUploadClient
@@ -641,7 +738,7 @@ class NwbExportHandler:
             # asset id, so dandi_asset_id stays NULL.
             nwb_production.NwbExportJobDandi().update1(
                 {
-                    **job_pk,
+                    **upload_pk,
                     "upload_status": 1,
                     "upload_timestamp": datetime.now(),
                     "upload_error_message": None,
@@ -654,9 +751,9 @@ class NwbExportHandler:
             error_info["error_message"] = str(e)[:255]
             error_info["error_exception"] = traceback.format_exc()[:4095]
             print(f"DANDI upload failed for job {job['nwb_job_id']}: {e}")
-            if nwb_production.NwbExportJobDandi & job_pk:
+            if upload_pk is not None:
                 nwb_production.NwbExportJobDandi().update1(
-                    {**job_pk, "upload_error_message": str(e)[:512]}
+                    {**upload_pk, "upload_error_message": str(e)[:512]}
                 )
             return False, error_info
 

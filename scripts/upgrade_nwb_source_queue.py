@@ -21,6 +21,14 @@ DANDI_COLUMNS = {
         "dandi_instance=null: varchar(16)  # DANDI server the upload goes to",
     ),
 }
+# The server is part of each key: a user has one API key per server, and a file can
+# go to both. Rows from before servers were recorded get a name no server has.
+DANDI_KEYS = {
+    "dandi_credentials": ("user_id", "dandi_instance"),
+    "dandi_registered_dandiset": ("user_id", "dandi_instance", "dandiset_id"),
+    "nwb_export_job_dandi": ("nwb_job_id", "dandi_instance"),
+}
+UNKNOWN_SERVER = "unknown"
 REVIEW_DESCRIPTION = (
     "NWB file validated; ready for the user to review and upload to DANDI"
 )
@@ -121,16 +129,20 @@ def _upgrade_dandi_tables(conn, schema_name: str, *, apply: bool) -> None:
             print(f"{table.full_table_name} does not exist; skipping.")
             continue
         missing = [c for c in columns if c.split("=")[0].strip() not in table.heading]
-        if not missing:
+        rekey = tuple(table.primary_key) != DANDI_KEYS[table_name]
+        if not missing and not rekey:
             print(f"{table.full_table_name} is already up to date.")
             continue
-        context = _context(table)
-        table.definition = "\n".join([table.describe(context=context), *missing])
-        print(
-            f"DataJoint column definition for {table.full_table_name}:\n{table.definition}"
-        )
-        if apply:
-            table.alter(prompt=False, context=context)
+        if missing:
+            context = _context(table)
+            table.definition = "\n".join([table.describe(context=context), *missing])
+            print(
+                f"DataJoint column definition for {table.full_table_name}:\n{table.definition}"
+            )
+            if apply:
+                table.alter(prompt=False, context=context)
+        if rekey:
+            _add_server_to_key(conn, table, DANDI_KEYS[table_name], apply=apply)
 
     statuses = QueueTable(conn, f"`{schema_name}`.`#nwb_export_status`")
     review = {"status_id": 3}
@@ -141,6 +153,31 @@ def _upgrade_dandi_tables(conn, schema_name: str, *, apply: bool) -> None:
         print(f"Status 3 description becomes: {REVIEW_DESCRIPTION}")
         if apply:
             statuses.update1({**review, "status_description": REVIEW_DESCRIPTION})
+
+
+def _add_server_to_key(conn, table, key: tuple, *, apply: bool) -> None:
+    """Make the DANDI server part of the primary key, which Table.alter cannot do."""
+    comment = next(
+        column.split("#")[1].strip().replace("'", "''")
+        for column in DANDI_COLUMNS[table.table_name]
+        if column.startswith("dandi_instance")
+    )
+    before = key[key.index("dandi_instance") - 1]
+    fill = (
+        f"UPDATE {table.full_table_name} SET dandi_instance = '{UNKNOWN_SERVER}' "
+        "WHERE dandi_instance IS NULL"
+    )
+    rekey = (
+        f"ALTER TABLE {table.full_table_name} "
+        f"MODIFY dandi_instance varchar(16) NOT NULL COMMENT '{comment}' AFTER `{before}`, "
+        f"DROP PRIMARY KEY, ADD PRIMARY KEY ({', '.join(f'`{column}`' for column in key)})"
+    )
+    for statement in (fill, rekey):
+        print(statement)
+        if apply:
+            conn.query(statement, reconnect=False).close()
+    if apply and tuple(QueueTable(conn, table.full_table_name).primary_key) != key:
+        raise RuntimeError(f"The key of {table.full_table_name} did not change.")
 
 
 def _upgrade_job_table(conn, schema_name: str, *, apply: bool) -> None:
