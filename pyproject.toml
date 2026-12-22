@@ -15,6 +15,7 @@ dependencies = [
     # Exactly 0.14.10: the first 0.14 release without pkg_resources, and 2.x
     # cannot read dj_local_conf.json or the MATLAB-shared schemas.
     "datajoint==0.14.10",
+    "cryptography",
     "icalevents>=0.3.0",
     # numpy 2.5 returns complex arrays from linalg.eig, which breaks skimage's EllipseModel
     # (pupil diameter, pupillometry_handler.getPupilDiameter) up to scikit-image 0.26.
@@ -63,6 +64,13 @@ pipeline = [
 # packets and verifies what it writes; the export handler only finds inputs.
 nwb = [
     "tank-lab-to-nwb; python_version < '3.14'",
+    # DataJoint lookups for ephys validation and imaging input discovery.
+    "element-array-ephys @ git+https://github.com/BrainCOGS/element-array-ephys.git ; python_version < '3.14'",
+    "element-calcium-imaging @ git+https://github.com/BrainCOGS/element-calcium-imaging.git ; python_version < '3.14'",
+    "element-interface @ git+https://github.com/datajoint/element-interface.git ; python_version < '3.14'",
+    "scikit-learn; python_version < '3.14'",
+    # neuroconv still imports the zarr 2 API.
+    "zarr<3; python_version < '3.14'",
 ]
 
 [tool.setuptools]
@@ -117,9 +125,8 @@ exclude-newer = "7 days"
 # `uv audit` is still behind a preview flag. Declaring it here lets CI and
 # local runs call `uv audit` without `--preview-features audit-command`.
 preview-features = ["audit-command"]
-# neuroconv needs the zarr 2 API at import (catalystneuro/neuroconv#2062), as
-# tank-lab-to-nwb's own constraint says; uv doesn't take a dependency's constraints.
-constraint-dependencies = ["zarr<3"]
+# Keep the converter's zarr 2 stack separate from the pipeline's zarr 3 stack.
+conflicts = [[{ extra = "pipeline" }, { extra = "nwb" }]]
 # tank-lab-to-nwb requires u19-alignment from git (a U19 commit), and uv refuses
 # two URLs for one package ("conflicting URLs"). The override makes every
 # requirement of it resolve to the workspace copy below. Side effect: an

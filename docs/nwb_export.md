@@ -249,8 +249,14 @@ uv sync --extra nwb
   workspace source. Overrides also drop the member's `dev` group from the lock,
   so the package's CI adds pytest with `uv run --with pytest`.
 - **uv doesn't inherit a dependency's sources or constraints.** The pin
-  therefore repeats the converter's `ndx-tank-metadata` git tag and its
-  `zarr<3` constraint. Drop each when the converter drops it.
+  repeats the converter's `ndx-tank-metadata` git tag. The `nwb` extra
+  requires `zarr<3` for NeuroConv and includes the DataJoint element packages
+  used to validate and find recordings.
+- **Use a separate NWB export environment.** Install `nwb` for the export
+  CLI or cron and `pipeline` for processing. The two extras cannot be
+  selected together in uv because their dependency stacks use different
+  zarr versions. The CI pipeline job and the analysis Docker image each
+  select their own dependencies.
 - **Behavior and ephys still go through `TowersNWBConverter`**, whose
   multi-modal version is being reworked in the converter. Its signature must
   match `run_conversion_to_file`.
