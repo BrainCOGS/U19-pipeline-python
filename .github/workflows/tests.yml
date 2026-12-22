@@ -109,4 +109,6 @@ jobs:
       # Audits the whole locked tree (all extras) against OSV and fails on any
       # finding. `--locked` also asserts uv.lock matches pyproject.toml.
       - name: Audit dependencies
-        run: uv audit --locked
+        # GHSA-rr9w-vmjp-9cg9: Pillow ImageMath, which this repo doesn't use. No
+        # fixed release yet; the audit fails again once there is one.
+        run: uv audit --locked --ignore-until-fixed GHSA-rr9w-vmjp-9cg9
