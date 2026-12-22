@@ -114,6 +114,21 @@ def _processed_folder(value: object, root: Path) -> Path:
     return folder
 
 
+def _check_beside_sorting(folder: Path, root: Path) -> None:
+    """Check the folders beside a sorting that the converter also reads.
+
+    They are bombcell's results and the IBL step's metrics (``sorting.py`` in
+    ``tank_lab_to_nwb.ephys``). SpikeInterface's tables are in the sorting itself.
+    """
+    for sibling in (*folder.parent.glob("bombcell*"), folder.parent / "ibl_data"):
+        if sibling.is_symlink():
+            _under_root(sibling, root)
+            if sibling.is_dir():
+                raise ValueError("Folders beside a sorting cannot be linked.")
+        if sibling.is_dir():
+            _check_recording_tree(sibling, root)
+
+
 def _sorted_units(selected: dict, root: Path) -> dict[str, Path]:
     chosen = selected.get("sorted")
     if chosen is None:
@@ -135,10 +150,7 @@ def _sorted_units(selected: dict, root: Path) -> dict[str, Path]:
                     f"The {probe} folder {problem}. Choose the folder with spike_times.npy."
                 )
             [folder] = found
-        # The converter also reads bombcell results from the folders beside it.
-        for sibling in folder.parent.glob("bombcell*"):
-            if _under_root(sibling, root).is_dir():
-                _check_recording_tree(sibling, root)
+        _check_beside_sorting(folder, root)
         folders[probe] = folder
     return folders
 

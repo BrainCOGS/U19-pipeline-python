@@ -262,6 +262,45 @@ def test_sorter_folders_keep_the_root_and_link_checks(tmp_path):
         resolve(folder)
 
 
+@pytest.mark.parametrize("beside", ["ibl_data", "bombcell_out"])
+def test_folders_read_beside_a_sorting_are_checked(tmp_path, beside):
+    """The converter reads IBL and bombcell tables next to the sorter folder."""
+    root = tmp_path / "Data"
+    outside = tmp_path / "outside.csv"
+    outside.touch()
+    root.mkdir()
+    folder = _sorting(root)
+    request = _ephys_request(root, raw=[], sorted={"imec0": str(folder)})
+    companion = folder.parent / beside
+    companion.mkdir()
+    _resolve(request, root)
+    (companion / "cluster_metrics.csv").symlink_to(outside)
+    with pytest.raises(ValueError, match="inside the Data directory"):
+        _resolve(request, root)
+
+    (companion / "cluster_metrics.csv").unlink()
+    companion.rmdir()
+    elsewhere = root / "elsewhere"
+    elsewhere.mkdir()
+    companion.symlink_to(elsewhere)
+    with pytest.raises(ValueError, match="linked"):
+        _resolve(request, root)
+
+
+def test_a_linked_table_inside_a_sorting_is_checked(tmp_path):
+    root = tmp_path / "Data"
+    root.mkdir()
+    folder = _sorting(root)
+    (folder / "spikeinterface").mkdir()
+    (tmp_path / "outside.csv").touch()
+    (folder / "spikeinterface" / "quality_metrics.csv").symlink_to(
+        tmp_path / "outside.csv"
+    )
+    request = _ephys_request(root, raw=[], sorted={"imec0": str(folder)})
+    with pytest.raises(ValueError, match="inside the Data directory"):
+        _resolve(request, root)
+
+
 def test_a_job_folder_with_two_sortings_is_ambiguous(tmp_path):
     folder = _sorting(tmp_path)
     second = folder.with_name("kilosort3_output")
