@@ -100,7 +100,7 @@ class TestNwbExportJobSchema:
         }
 
         # Should not raise
-        nwb_production.NwbExportJob.insert1(job)
+        nwb_production.NwbExportJob().insert1(job)
 
         # Verify record created
         retrieved = (nwb_production.NwbExportJob & mock_session_key).fetch1()
@@ -120,7 +120,7 @@ class TestNwbExportJobSchema:
             "output_filepath": "/data/nwb/export_1.nwb",
             "estimated_file_size_gb": 0.5,
         }
-        nwb_production.NwbExportJob.insert1(job1)
+        nwb_production.NwbExportJob().insert1(job1)
         retrieved1 = (nwb_production.NwbExportJob & job1).fetch1()
         job_id_1 = retrieved1["nwb_job_id"]
 
@@ -133,7 +133,7 @@ class TestNwbExportJobSchema:
             "output_filepath": "/data/nwb/export_2.nwb",
             "estimated_file_size_gb": 0.6,
         }
-        nwb_production.NwbExportJob.insert1(job2)
+        nwb_production.NwbExportJob().insert1(job2)
         retrieved2 = (nwb_production.NwbExportJob & job2).fetch1()
         job_id_2 = retrieved2["nwb_job_id"]
 
@@ -152,10 +152,10 @@ class TestNwbExportJobSchema:
             "output_filepath": "/data/nwb/size_test.nwb",
             "estimated_file_size_gb": 0.5,
         }
-        nwb_production.NwbExportJob.insert1(job)
+        nwb_production.NwbExportJob().insert1(job)
 
         # Update with actual size
-        nwb_production.NwbExportJob.update1(
+        nwb_production.NwbExportJob().update1(
             {**mock_session_key, "actual_file_size_gb": 0.47}
         )
 
@@ -193,7 +193,7 @@ class TestNwbExportModalityTable:
             "output_filepath": "/data/nwb/modality_test.nwb",
             "estimated_file_size_gb": 1.0,
         }
-        nwb_production.NwbExportJob.insert1(job)
+        nwb_production.NwbExportJob().insert1(job)
         retrieved = (nwb_production.NwbExportJob & mock_session_key).fetch1()
         return {"nwb_job_id": retrieved["nwb_job_id"]}
 
@@ -206,7 +206,7 @@ class TestNwbExportModalityTable:
             "modality_name": "behavior",
             "modality_type": "towers_task",
         }
-        nwb_production.NwbExportModality.insert1(modality)
+        nwb_production.NwbExportModality().insert1(modality)
 
         retrieved = (nwb_production.NwbExportModality & mock_job_key).fetch()
         assert len(retrieved) > 0
@@ -222,7 +222,7 @@ class TestNwbExportModalityTable:
             "modality_type": "raw",
             "probe_numbers": "[0, 1, 2]",
         }
-        nwb_production.NwbExportModality.insert1(modality)
+        nwb_production.NwbExportModality().insert1(modality)
 
         retrieved = (
             nwb_production.NwbExportModality
@@ -240,7 +240,7 @@ class TestNwbExportModalityTable:
             "modality_type": "processed",
             "fov_numbers": "[0, 1, 2, 3]",
         }
-        nwb_production.NwbExportModality.insert1(modality)
+        nwb_production.NwbExportModality().insert1(modality)
 
         retrieved = (
             nwb_production.NwbExportModality
@@ -273,7 +273,7 @@ class TestNwbExportModalityTable:
         ]
 
         for mod in modalities:
-            nwb_production.NwbExportModality.insert1(mod)
+            nwb_production.NwbExportModality().insert1(mod)
 
         retrieved = (nwb_production.NwbExportModality & mock_job_key).fetch()
         assert len(retrieved) == 3
@@ -299,7 +299,7 @@ class TestDandiCredentialsTable:
             "created_timestamp": datetime.now(),
         }
 
-        nwb_production.DandiCredentials.insert1(credentials, skip_duplicates=True)
+        nwb_production.DandiCredentials().insert1(credentials, skip_duplicates=True)
 
         retrieved = (nwb_production.DandiCredentials & {"user_id": "user123"}).fetch1()
         assert retrieved["default_dandiset_id"] == "000123"
@@ -323,7 +323,7 @@ class TestDandiCredentialsTable:
             "created_timestamp": datetime.now(),
         }
 
-        nwb_production.DandiCredentials.insert1(credentials, skip_duplicates=True)
+        nwb_production.DandiCredentials().insert1(credentials, skip_duplicates=True)
         retrieved = (nwb_production.DandiCredentials & {"user_id": "user456"}).fetch1()
         assert retrieved["dandi_api_key"] is None
 
@@ -338,7 +338,7 @@ class TestDandiCredentialsTable:
             "created_timestamp": datetime.now(),
         }
 
-        nwb_production.DandiCredentials.insert1(credentials, skip_duplicates=True)
+        nwb_production.DandiCredentials().insert1(credentials, skip_duplicates=True)
         retrieved = (nwb_production.DandiCredentials & {"user_id": "user789"}).fetch1()
         assert retrieved["default_dandiset_id"] is None
 
@@ -373,7 +373,7 @@ class TestNwbExportLogStatus:
             "output_filepath": "/data/nwb/logging_test.nwb",
             "estimated_file_size_gb": 1.0,
         }
-        nwb_production.NwbExportJob.insert1(job)
+        nwb_production.NwbExportJob().insert1(job)
         retrieved = (nwb_production.NwbExportJob & mock_session_key).fetch1()
         return {"nwb_job_id": retrieved["nwb_job_id"]}
 
@@ -390,7 +390,7 @@ class TestNwbExportLogStatus:
             "error_exception": None,
         }
 
-        nwb_production.NwbExportLogStatus.insert1(log_entry)
+        nwb_production.NwbExportLogStatus().insert1(log_entry)
 
         retrieved = (nwb_production.NwbExportLogStatus & mock_job_key).fetch()
         assert len(retrieved) > 0
@@ -410,7 +410,7 @@ class TestNwbExportLogStatus:
             "error_exception": "ValueError: No trials found for session",
         }
 
-        nwb_production.NwbExportLogStatus.insert1(log_entry)
+        nwb_production.NwbExportLogStatus().insert1(log_entry)
 
         retrieved = (nwb_production.NwbExportLogStatus & mock_job_key).fetch()
         failed_logs = [r for r in retrieved if r["status_new"] == "FAILED"]
@@ -437,7 +437,7 @@ class TestNwbExportLogStatus:
                 "error_message": None,
                 "error_exception": None,
             }
-            nwb_production.NwbExportLogStatus.insert1(log_entry)
+            nwb_production.NwbExportLogStatus().insert1(log_entry)
 
         history = (nwb_production.NwbExportLogStatus & mock_job_key).fetch(as_dict=True)
         assert len(history) == 4
@@ -475,7 +475,7 @@ class TestNwbExportValidation:
             "output_filepath": "/data/nwb/validation_test.nwb",
             "estimated_file_size_gb": 1.0,
         }
-        nwb_production.NwbExportJob.insert1(job)
+        nwb_production.NwbExportJob().insert1(job)
         retrieved = (nwb_production.NwbExportJob & mock_session_key).fetch1()
         return {"nwb_job_id": retrieved["nwb_job_id"]}
 
@@ -496,7 +496,7 @@ class TestNwbExportValidation:
             "validation_errors_count": 0,
         }
 
-        nwb_production.NwbExportValidation.insert1(validation)
+        nwb_production.NwbExportValidation().insert1(validation)
 
         retrieved = (nwb_production.NwbExportValidation & mock_job_key).fetch1()
         assert retrieved["validation_passed"] is True
@@ -519,7 +519,7 @@ class TestNwbExportValidation:
             "validation_errors_count": 0,
         }
 
-        nwb_production.NwbExportValidation.insert1(validation)
+        nwb_production.NwbExportValidation().insert1(validation)
 
         retrieved = (nwb_production.NwbExportValidation & mock_job_key).fetch1()
         assert retrieved["validation_passed"] is True

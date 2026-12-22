@@ -76,7 +76,7 @@ def parse_scanimage_sync(tif_path, *, strict=False):
 
     with tifffile.TiffFile(tif_path) as tif:
         for i_page, page in enumerate(tif.pages):
-            desc = page.description
+            desc = page.aspage().description
 
             if i_page == 0:
                 m = _RE_ACQ.search(desc)
@@ -139,6 +139,9 @@ def parse_scanimage_sync(tif_path, *, strict=False):
             if row is not None:
                 data[i] = row
         block, trial, iteration = data[:, 0], data[:, 1], data[:, 2]
+
+    if acquisition is None or epoch is None:
+        raise ValueError(f"No frames in {tif_path}")
 
     columns = list(zip(*packet_rows, strict=True)) or [()] * 5
     packet_table = {

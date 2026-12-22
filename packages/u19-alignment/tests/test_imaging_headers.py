@@ -72,3 +72,18 @@ def test_every_packet_is_kept_for_the_fit(tmp_path):
     )
     np.testing.assert_array_equal(info.packets["iteration"], [1, 2, 3, 4, 5])
     np.testing.assert_array_equal(info.iteration, [1, 0, 3])
+
+
+def test_a_tiff_without_frames_is_an_error(tmp_path, monkeypatch):
+    class NoPages:
+        pages = ()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr("tifffile.TiffFile", lambda path: NoPages())
+    with pytest.raises(ValueError, match="No frames"):
+        parse_scanimage_sync(tmp_path / "empty_00001_00001.tif")
