@@ -154,9 +154,10 @@ def mode_offsets(mode, rate):
 
 
 # How far before its trial TTL a first-iteration pulse may still be moved into its trial when the log's counts say it
-# belongs there (_settle_boundaries). Seen: 4.65 ms (Ryan Cho, 2026-01-21), 6.20 and 7.42 ms (recording 888).
+# belongs there (_settle_boundaries). Seen: 4.65 ms (Ryan Cho, 2026-01-21), 6.20 and 7.42 ms (recording 888),
+# 10.195 ms (Ryan Cho's d1_785_dual, 2026-04-24).
 # ViRMEn's previous iteration is about one frame (16.7 ms) earlier still.
-MAX_FIRST_PULSE_LEAD_SECONDS = 0.010
+MAX_FIRST_PULSE_LEAD_SECONDS = 0.011
 
 
 def _settle_boundaries(cuts, edges, trial_rises, logged, rate):

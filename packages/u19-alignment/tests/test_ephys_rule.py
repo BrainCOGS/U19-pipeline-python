@@ -196,6 +196,14 @@ def test_the_first_trials_early_pulse_is_kept():
     assert [np.size(v) for v in result.iteration_idx_vector] == [40, 40]
 
 
+def test_a_first_pulse_10_2_ms_ahead_stays_in_its_trial():
+    # d1_785_dual 2026-04-24, trial 199: 10.195 ms, the largest lead seen.
+    trial, iteration, rate, behavior, pulses = _pulse_lines([3.0, 10.2, 3.0])
+    result = ps.pipeline_sync(trial, iteration, rate, behavior)
+    assert (result.regular_sync_status, result.fixed_sync_status) == (1, 0)
+    assert [len(v) for v in result.iteration_idx_vector] == [len(p) for p in pulses]
+
+
 def test_a_pulse_too_far_ahead_is_not_moved():
     trial, iteration, rate, behavior, _ = _pulse_lines([3.0, 12.0])
     result = ps.pipeline_sync(trial, iteration, rate, behavior)
