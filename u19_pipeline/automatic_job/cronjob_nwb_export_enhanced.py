@@ -91,7 +91,7 @@ class NwbExportCronjob:
     def waiting_jobs(self) -> dict[int, int]:
         """Status of each job the worker still has to move, by job ID."""
         jobs = self.active_jobs() - {"status_id": int(NwbExportStatusEnum.VALIDATION)}
-        return dict(zip(*jobs.fetch("nwb_job_id", "status_id")))
+        return dict(zip(*jobs.fetch("nwb_job_id", "status_id"), strict=True))
 
     def run_until_idle(self) -> None:
         """Run queue passes until no job is waiting or a pass moves none.

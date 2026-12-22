@@ -60,9 +60,13 @@ Do steps 1 to 6 with the test database (`u19_test_`) first, then with production
    ```python
    from u19_pipeline import lab
 
-   lab.FeatureFlag.insert1({"flag_name": "nwb_export", "flag_value": "enabled"}, replace=True)
+   lab.FeatureFlag.insert1(
+       {"flag_name": "nwb_export", "flag_value": "enabled"}, replace=True
+   )
    # Only when uploads should go to the public archive. Without this row they go to the sandbox:
-   lab.FeatureFlag.insert1({"flag_name": "dandi_instance", "flag_value": "production"}, replace=True)
+   lab.FeatureFlag.insert1(
+       {"flag_name": "dandi_instance", "flag_value": "production"}, replace=True
+   )
    ```
 
 ## Check that it works

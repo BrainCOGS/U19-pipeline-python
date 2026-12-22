@@ -59,7 +59,6 @@ def _is_channel(value: object) -> bool:
 def _ephys_channels(selected: dict) -> tuple[dict | None, int | None]:
     """The analog inputs named in the request, or None for the converter's defaults."""
     lines, laser = selected.get("behavior_lines"), selected.get("laser_channel")
-    channels: list = []
     if lines is not None:
         channels = lines.get("channels") if isinstance(lines, dict) else None
         if (
@@ -74,7 +73,9 @@ def _ephys_channels(selected: dict) -> tuple[dict | None, int | None]:
                 "Analog behavior lines need two different input channels (trial, iteration)."
             )
         lines = {"source": "analog", "channels": tuple(channels)}
-    if laser is not None and (not _is_channel(laser) or laser in channels):
+    if laser is not None and (
+        not _is_channel(laser) or laser in (lines or {}).get("channels", ())
+    ):
         raise ValueError("The laser command needs its own analog input channel.")
     return lines, laser
 
