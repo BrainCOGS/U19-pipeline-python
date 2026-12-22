@@ -23,7 +23,7 @@ Usage::
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import List, Optional, Set
+from typing import Optional
 
 from u19_pipeline.nwb_export.errors import NwbExportError
 

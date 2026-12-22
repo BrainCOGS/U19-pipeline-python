@@ -39,11 +39,13 @@ class FileSyncInfo:
     trial: np.ndarray  # per-frame trial number, 0 if no packet
     iteration: np.ndarray  # per-frame iteration number, 0 if no packet
     num_frames: int = 0
-    clock_time: np.ndarray = field(default=None)  # absolute frame times (datetime64)
+    clock_time: np.ndarray | None = field(
+        default=None
+    )  # absolute frame times (datetime64)
     # Every I2C packet of the file, not only each frame's first: a table (dict of
     # arrays) with frame_index (0-based, in this file), timestamp (same clock as
     # frame_time), block, trial and iteration. None when not read from a TIFF.
-    packets: dict = field(default=None)
+    packets: dict[str, np.ndarray] | None = field(default=None)
 
     def __post_init__(self):
         self.num_frames = len(self.frame_time)

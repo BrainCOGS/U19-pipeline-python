@@ -57,7 +57,7 @@ def _connect_dj() -> None:
 
         try_find_conf_file()
     except Exception:
-        pass  # may not exist in all environments
+        log.debug("Local DataJoint configuration was unavailable", exc_info=True)
 
     import datajoint as dj
 
@@ -203,7 +203,7 @@ def run(
     _transition(nwb_production, job_key, int(NwbExportStatusEnum.PROCESSING), dry_run)
 
     try:
-        from tank_lab_to_nwb.convert_towers_task.towersnwbconverter import (
+        from tank_lab_to_nwb.convert_towers_task.towersnwbconverter import (  # type: ignore[ty:import-not-found]  # NWB extra.
             TowersNWBConverter,
         )
     except ImportError:
@@ -231,7 +231,9 @@ def run(
         )
 
         # Record actual file size
-        nwb_production.NwbExportJob.update1({**job_key, "actual_file_size_gb": size_gb})
+        nwb_production.NwbExportJob().update1(
+            {**job_key, "actual_file_size_gb": size_gb}
+        )
 
     except Exception as exc:
         log.error(traceback.format_exc())

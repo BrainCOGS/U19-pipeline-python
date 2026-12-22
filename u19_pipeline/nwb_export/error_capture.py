@@ -23,7 +23,7 @@ Usage::
 from __future__ import annotations
 
 import traceback
-from typing import Dict, Optional
+from typing import Optional
 
 _MAX_TRACEBACK_CHARS = 4096  # matches NwbExportLogStatus.error_exception column width
 _MAX_MESSAGE_CHARS = 512  # matches NwbExportLogStatus.error_message column width

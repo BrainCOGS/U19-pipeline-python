@@ -208,7 +208,7 @@ class NwbExportHandler:
             # The session that this job exports is the acquisition.Session referenced
             # by the NwbExportJob primary key. Derive its key from the job record.
             session_key = {
-                k: job[k] for k in acquisition.Session.primary_key if k in job
+                k: job[k] for k in acquisition.Session().primary_key if k in job
             }
 
             # Modalities to export are recorded in NwbExportModality (one row per
@@ -391,7 +391,7 @@ class NwbExportHandler:
             errors_count = 0
             report_messages: list = []
             try:
-                import nwbinspector
+                import nwbinspector  # type: ignore[ty:import-not-found]  # NWB extra.
 
                 inspect_fn = getattr(nwbinspector, "inspect_nwbfile", None)
                 if inspect_fn is None:
@@ -451,7 +451,7 @@ class NwbExportHandler:
             job_pk = {"nwb_job_id": job["nwb_job_id"]}
             if nwb_production.NwbExportValidation & job_pk:
                 (nwb_production.NwbExportValidation & job_pk).delete_quick()
-            nwb_production.NwbExportValidation.insert1(validation_record)
+            nwb_production.NwbExportValidation().insert1(validation_record)
 
             (nwb_production.NwbExportJob & job_pk).update1(
                 {"actual_file_size_gb": file_size_gb}
@@ -594,4 +594,4 @@ class NwbExportHandler:
         if error_info.get("error_exception"):
             log_entry["error_exception"] = error_info["error_exception"]
 
-        nwb_production.NwbExportLogStatus.insert1(log_entry)
+        nwb_production.NwbExportLogStatus().insert1(log_entry)

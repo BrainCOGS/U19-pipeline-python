@@ -473,7 +473,7 @@ def query_metadata(session_key: dict) -> dict:
 
             result["sync_timestamps"] = np.array(sync_rows[0]["sync_timestamps"])
     except Exception:
-        pass  # BehaviorSync is optional
+        log.debug("Optional BehaviorSync timestamps were unavailable", exc_info=True)
 
     return result
 
@@ -532,8 +532,8 @@ def run_imaging_conversion(
     import json
     import shutil
 
-    from tank_lab_to_nwb.imaging.convert import conversion_report, convert_session
-    from tank_lab_to_nwb.imaging.suite2p import convert_suite2p
+    from tank_lab_to_nwb.imaging.convert import conversion_report, convert_session  # type: ignore[ty:import-not-found]  # NWB extra.
+    from tank_lab_to_nwb.imaging.suite2p import convert_suite2p  # type: ignore[ty:import-not-found]  # NWB extra.
 
     kind = imaging_data_kind(export_params)
     fov_numbers = export_params.get("fov_numbers") or []
@@ -638,7 +638,7 @@ def run_conversion_to_file(
             session_key, export_params, Path(virmen_file), output, metadata
         )
     else:
-        from tank_lab_to_nwb.convert_towers_task.towersnwbconverter import (
+        from tank_lab_to_nwb.convert_towers_task.towersnwbconverter import (  # type: ignore[ty:import-not-found]  # NWB extra.
             TowersNWBConverter,
         )
 

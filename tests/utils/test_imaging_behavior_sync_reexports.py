@@ -102,7 +102,7 @@ def test_cli_reports_clock_fit_when_every_trial_is_partial(monkeypatch, capsys):
     info = ibs.FileSyncInfo(
         movie_file="scan_00001_00001.tif",
         acquisition=1,
-        epoch=datetime(2026, 8, 7, 10, 0, 0),
+        epoch=datetime(2026, 8, 7, 10, 0, 0),  # noqa: DTZ001 - source and legacy fields are timezone-naive
         frame_time=t.copy(),
         sync_time=t.copy(),
         block=np.ones(t.size, dtype=np.int64),

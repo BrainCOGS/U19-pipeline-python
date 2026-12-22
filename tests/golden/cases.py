@@ -22,7 +22,7 @@ from scipy.io import savemat
 
 from .synthetic_tiff import FRAME_PERIOD, write_acquisition
 
-EPOCH = datetime(2026, 7, 15, 11, 59, 50)
+EPOCH = datetime(2026, 7, 15, 11, 59, 50)  # noqa: DTZ001 - source and legacy fields are timezone-naive
 DRIFT = 5e-6  # imaging clock runs 5 ppm fast, as measured on the ef932 sample
 LATE = 0.3  # the end-of-trial packet reaches ScanImage this late
 BLOCK_PAUSE = 1.0  # no iterations, so no packets, between blocks

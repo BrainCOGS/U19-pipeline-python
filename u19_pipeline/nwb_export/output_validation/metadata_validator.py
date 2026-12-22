@@ -18,7 +18,7 @@ Usage::
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List
+from typing import Any
 
 from u19_pipeline.nwb_export.config import REQUIRED_NWB_METADATA_FIELDS
 

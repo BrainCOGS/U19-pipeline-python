@@ -11,7 +11,7 @@ Per Constitution Principles:
 """
 
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Optional
 
 import datajoint as dj
 
@@ -293,7 +293,7 @@ def submit_nwb_export_job(
         "export_parameters": str(export_params) if export_params else None,
     }
 
-    NwbExportJob.insert1(job_record)
+    NwbExportJob().insert1(job_record)
 
     # Get auto-generated job ID. A session can have multiple jobs, so filtering
     # by session_key alone is not unique. Filter by the (session_key, job_name)
@@ -315,7 +315,7 @@ def submit_nwb_export_job(
             if modality_name == "imaging" and numbers
             else None,
         }
-        NwbExportModality.insert1(mod_record)
+        NwbExportModality().insert1(mod_record)
 
     return job_id
 
@@ -348,7 +348,7 @@ def update_job_status(
     if new_status.is_terminal:
         update_dict["completion_timestamp"] = datetime.now()
 
-    NwbExportJob.update1(update_dict)
+    NwbExportJob().update1(update_dict)
 
     # Log transition
     log_entry = {
@@ -360,7 +360,7 @@ def update_job_status(
         "error_exception": error_exception,
     }
 
-    NwbExportLogStatus.insert1(log_entry)
+    NwbExportLogStatus().insert1(log_entry)
 
 
 def get_job_status(job_key: dict[str, Any]) -> tuple[NwbExportStatusEnum, str]:
@@ -404,7 +404,7 @@ def save_dandi_api_key(user_id: str, api_key: str) -> None:
     now = datetime.now()
     exists = bool(DandiCredentials & {"user_id": user_id})
     if exists:
-        DandiCredentials.update1(
+        DandiCredentials().update1(
             {
                 "user_id": user_id,
                 "dandi_api_key": encrypt_api_key(api_key),
@@ -412,7 +412,7 @@ def save_dandi_api_key(user_id: str, api_key: str) -> None:
             }
         )
     else:
-        DandiCredentials.insert1(
+        DandiCredentials().insert1(
             {
                 "user_id": user_id,
                 "dandi_api_key": encrypt_api_key(api_key),
@@ -481,9 +481,9 @@ def add_user_dandiset(
             DandiRegisteredDandiset & {"user_id": user_id, "is_default": 1}
         ).fetch(as_dict=True)
         for row in existing_defaults:
-            DandiRegisteredDandiset.update1({**row, "is_default": 0})
+            DandiRegisteredDandiset().update1({**row, "is_default": 0})
 
-    DandiRegisteredDandiset.insert1(
+    DandiRegisteredDandiset().insert1(
         {
             "user_id": user_id,
             "dandiset_id": dandiset_id,
@@ -521,12 +521,12 @@ def set_default_dandiset(user_id: str, dandiset_id: str) -> None:
         as_dict=True
     )
     for row in existing:
-        DandiRegisteredDandiset.update1({**row, "is_default": 0})
+        DandiRegisteredDandiset().update1({**row, "is_default": 0})
     # Set new default
     target = (
         DandiRegisteredDandiset & {"user_id": user_id, "dandiset_id": dandiset_id}
     ).fetch1()
-    DandiRegisteredDandiset.update1({**target, "is_default": 1})
+    DandiRegisteredDandiset().update1({**target, "is_default": 1})
 
 
 # ---------------------------------------------------------------------------

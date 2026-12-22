@@ -59,6 +59,7 @@ class TestAesGcmRoundTrip:
     def test_ciphertext_is_not_plaintext(self):
         plaintext = "secret-dandi-api-token-12345"
         ciphertext = self.encrypt(plaintext)
+        assert ciphertext is not None
         assert plaintext not in ciphertext
 
     def test_ciphertext_is_string(self):

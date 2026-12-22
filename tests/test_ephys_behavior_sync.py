@@ -201,7 +201,8 @@ def test_ryan_onebox_reference_session():
     assert (ap_edges.size, obx_edges.size, fit.n_edges) == (4402, 4403, 4402)
     # I38: negative, the probe's clock runs fast against the OneBox (20.35 ms ahead at the end).
     assert drift_ppm == pytest.approx(-4.656, abs=0.005)
-    assert fit.residual_us["max"] < 60 < 250 < fit.linear_residual_us["max"]
+    assert fit.residual_us["max"] < 60
+    assert fit.linear_residual_us["max"] > 250
 
     edges = iteration_edges(
         result.iteration_idx_vector, trial, iteration, result.mode, rate

@@ -245,7 +245,7 @@ def test_converter_metadata_keeps_species_and_gives_the_dob_a_time_zone():
         {
             "experimenter": ["Doe, Jane"],
             "subject_sex": "F",
-            "subject_dob": datetime(2026, 1, 2),
+            "subject_dob": datetime(2026, 1, 2),  # noqa: DTZ001 - source and legacy fields are timezone-naive
         }
     )
     assert out["experimenter"] == ["Doe, Jane"]
@@ -281,10 +281,10 @@ def fake_converter(tmp_path):
         return "prepared"
 
     convert = ModuleType("tank_lab_to_nwb.imaging.convert")
-    convert.convert_session = convert_session
-    convert.conversion_report = lambda prepared: {"prepared": prepared}
+    convert.__dict__["convert_session"] = convert_session
+    convert.__dict__["conversion_report"] = lambda prepared: {"prepared": prepared}
     suite2p = ModuleType("tank_lab_to_nwb.imaging.suite2p")
-    suite2p.convert_suite2p = convert_suite2p
+    suite2p.__dict__["convert_suite2p"] = convert_suite2p
     modules = {
         "tank_lab_to_nwb": ModuleType("tank_lab_to_nwb"),
         "tank_lab_to_nwb.imaging": ModuleType("tank_lab_to_nwb.imaging"),

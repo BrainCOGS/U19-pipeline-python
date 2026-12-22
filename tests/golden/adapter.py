@@ -33,7 +33,9 @@ FIELDS = FRAME_FIELDS + SPAN_FIELDS
 
 
 def _fields(sync):
-    out = {f: np.asarray(sync[f], dtype=np.int64) for f in FRAME_FIELDS}
+    out: dict[str, np.ndarray | list[np.ndarray]] = {
+        f: np.asarray(sync[f], dtype=np.int64) for f in FRAME_FIELDS
+    }
     for f in SPAN_FIELDS:
         out[f] = [np.asarray(s, dtype=np.int64).reshape(-1, 2) for s in sync[f]]
     return out
@@ -53,7 +55,7 @@ def python_sync_frames(acquisitions, log):
     """The same from getSyncInfo-like per-frame vectors instead of TIFFs: ``acquisitions`` is a list of dicts
     with frame_time, sync_time, block, trial, iteration and acquisition (one file per acquisition, all with
     the same epoch); ``log`` a ``log`` struct as scipy loads it (``.block[i].trial[j].time``, ``.start``)."""
-    epoch = datetime(2026, 1, 1)
+    epoch = datetime(2026, 1, 1)  # noqa: DTZ001 - source and legacy fields are timezone-naive
     files = {
         f"scan_{a['acquisition']:05d}_00001.tif": headers.FileSyncInfo(
             movie_file=f"scan_{a['acquisition']:05d}_00001.tif",

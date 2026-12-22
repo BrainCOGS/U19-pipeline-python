@@ -27,9 +27,9 @@ import os
 import shutil
 import tempfile
 from pathlib import Path
-from typing import List, Optional
+from typing import Optional
 
-from neuroconv.tools.data_transfers import automatic_dandi_upload  # type: ignore
+from neuroconv.tools.data_transfers import automatic_dandi_upload  # type: ignore[ty:import-not-found]  # Installed with the NWB extra.
 
 
 class DandiUploadClient:

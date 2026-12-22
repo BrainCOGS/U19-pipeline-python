@@ -1,9 +1,17 @@
 """Compatibility functions for the original lenient ScanImage I2C API."""
 
-from u19_alignment.i2c import I2C_DTYPE as I2C_DTYPE
-from u19_alignment.i2c import I2C_VALUES_PER_PACKET as I2C_VALUES_PER_PACKET
+from u19_alignment.i2c import I2C_DTYPE
+from u19_alignment.i2c import I2C_VALUES_PER_PACKET
 from u19_alignment.i2c import decode_i2c_bytes as _decode_i2c_bytes
 from u19_alignment.i2c import find_i2c_packets
+
+__all__ = [
+    "I2C_DTYPE",
+    "I2C_VALUES_PER_PACKET",
+    "decode_i2c_bytes",
+    "find_i2c_packets",
+    "parse_i2c_packets",
+]
 
 
 def decode_i2c_bytes(byte_str):

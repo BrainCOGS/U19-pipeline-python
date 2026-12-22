@@ -43,8 +43,8 @@ try:
     from u19_pipeline import nwb_production
 
     logger.info("Successfully imported NWB export handler modules")
-except ImportError as e:
-    logger.error(f"Failed to import required modules: {e}", exc_info=True)
+except ImportError:
+    logger.exception("Failed to import required modules")
     sys.exit(1)
 
 
@@ -62,7 +62,7 @@ class NwbExportCronjob:
         """Verify database connection is working."""
         try:
             # Try a simple query
-            (nwb_production.NwbExportJob).fetch(limit=1)
+            nwb_production.NwbExportJob().fetch(limit=1)
             return True
         except Exception as e:
             logger.error(f"Database connection check failed: {e}")
@@ -108,10 +108,10 @@ class NwbExportCronjob:
             self.jobs_processed += 1
             self.last_error_time = None
 
-        except Exception as e:
+        except Exception:
             self.jobs_failed += 1
             self.last_error_time = time.time()
-            logger.error(f"Error in processing loop: {e}", exc_info=True)
+            logger.exception("Error in processing loop")
             time.sleep(5)  # Back off on error
 
     def run_forever(self) -> None:
@@ -138,8 +138,8 @@ class NwbExportCronjob:
             except KeyboardInterrupt:
                 logger.info("Received SIGINT, shutting down gracefully...")
                 break
-            except Exception as e:
-                logger.error(f"Unexpected error in main loop: {e}", exc_info=True)
+            except Exception:
+                logger.exception("Unexpected error in main loop")
                 time.sleep(10)
 
 
@@ -149,8 +149,8 @@ def main() -> int:
         cronjob = NwbExportCronjob()
         cronjob.run_forever()
         return 0
-    except Exception as e:
-        logger.error(f"Fatal error: {e}", exc_info=True)
+    except Exception:
+        logger.exception("Fatal error")
         return 1
 
 

@@ -39,7 +39,7 @@ def test_first_packet_of_each_frame(tmp_path):
     info = parse_scanimage_sync(path)
 
     assert info.acquisition == 2
-    assert info.epoch == datetime(2026, 8, 7, 10, 0, 1, 500000)
+    assert info.epoch == datetime(2026, 8, 7, 10, 0, 1, 500000)  # noqa: DTZ001 - source and legacy fields are timezone-naive
     assert info.num_frames == 3
     np.testing.assert_allclose(info.frame_time, [0.0, 0.1, 0.2])
     np.testing.assert_allclose(info.sync_time, [np.nan, 0.105, 0.21])

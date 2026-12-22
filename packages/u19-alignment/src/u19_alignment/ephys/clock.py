@@ -212,7 +212,7 @@ def fit_sync(
             f"the probe and sync-stream clocks differ in rate by {ppm:.0f} ppm, more than the {MAX_SYNC_RATE_DIFFERENCE_PPM:.0f} ppm allowed"
         )
     linear_residual = y - (slope * (x - x[0]) + intercept)
-    n_segments = max(1, int(round((x[-1] - x[0]) / knot_spacing)))
+    n_segments = max(1, round((x[-1] - x[0]) / knot_spacing))
     # Each segment needs a few edges, or it would chase single edges' quantization.
     n_segments = max(1, min(n_segments, x.size // 4))
     knots = np.linspace(x[0], x[-1], n_segments + 1)

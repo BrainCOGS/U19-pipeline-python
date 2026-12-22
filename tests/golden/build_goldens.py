@@ -22,6 +22,7 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import TypedDict
 
 import numpy as np
 from scipy.io import loadmat, savemat
@@ -47,7 +48,15 @@ SPAN_FIELDS = (
 )
 
 _CUP = Path("/mnt/cup/braininit/Data/Raw")
-REAL_SESSIONS = {
+
+
+class RealSession(TypedDict):
+    tiffs: Path
+    log: Path
+    first: int | None
+
+
+REAL_SESSIONS: dict[str, RealSession] = {
     f"ef932_20260807_{n}tif": {
         "tiffs": _CUP / "imaging/efonseca/efonseca_ef932_act131/20260807_g1/08072026",
         "log": Path(
@@ -190,7 +199,7 @@ def to_npz(mat_file, npz_file, **extra):
             out[f"{field}__rows"] = (
                 np.concatenate(cells) if cells else np.zeros((0, 2))
             ).astype(np.int64)
-    np.savez_compressed(npz_file, **out)
+    np.savez_compressed(npz_file, **out)  # type: ignore[ty:invalid-argument-type]  # Fixture keys name arrays, not options.
 
 
 def build_synthetic(matlab, matlab_repo, work):
@@ -253,7 +262,7 @@ def build_synthetic(matlab, matlab_repo, work):
         out[f"{c['name']}__doc"] = np.array(c["doc"])
         for f in fields:
             out[f"{c['name']}__{f}"] = np.asarray(c[f], dtype=float)
-    np.savez_compressed(DATA / "trial_fully_imaged.npz", **out)
+    np.savez_compressed(DATA / "trial_fully_imaged.npz", **out)  # type: ignore[ty:invalid-argument-type]  # Fixture keys name arrays, not options.
 
 
 def build_real(matlab, matlab_repo, work, out_dir, names):

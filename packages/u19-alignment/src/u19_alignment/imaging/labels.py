@@ -349,11 +349,10 @@ def sync_imaging_behavior(tif_files, log=None, min_behavior_secs=MIN_BEHAVIOR_SE
 
     # ---- HACK (from MATLAB): forcibly terminated trials appear in the sync
     # stream but not in the behavior log; frame_labels erased them
+    trials_per_block = clock.trials_per_block if clock is not None else ()
     for j_block, max_trial in labelled["aborted"]:
         n_trials = (
-            clock.trials_per_block[j_block - 1]
-            if j_block <= len(clock.trials_per_block)
-            else 0
+            trials_per_block[j_block - 1] if j_block <= len(trials_per_block) else 0
         )
         warnings.warn(
             f"Nonexistent trial {max_trial} recorded in imaging data for "

@@ -24,7 +24,7 @@ from u19_alignment.imaging import clock, labels
 from u19_alignment.imaging.headers import FileSyncInfo
 
 DT = 0.02
-EPOCH = datetime(2026, 8, 7, 10, 0, 0)
+EPOCH = datetime(2026, 8, 7, 10, 0, 0)  # noqa: DTZ001 - source and legacy fields are timezone-naive
 EMPTY = (0, 2)
 
 

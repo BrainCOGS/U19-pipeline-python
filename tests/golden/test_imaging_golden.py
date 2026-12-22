@@ -42,7 +42,7 @@ def golden_field(z, field):
     return out
 
 
-class TrialCountMismatch(AssertionError):
+class TrialCountMismatchError(AssertionError):
     """Span lists that agree entry by entry but differ in length, the extra entries all empty."""
 
 
@@ -70,7 +70,7 @@ def assert_same(got, want, field):
         longer = got if len(got) > len(want) else want
         message = f"{field}: {len(got)} entries, MATLAB {len(want)}"
         if all(x.size == 0 for x in longer[min(len(got), len(want)) :]):
-            raise TrialCountMismatch(message + "; the extra entries are empty")
+            raise TrialCountMismatchError(message + "; the extra entries are empty")
         raise AssertionError(message)
 
 
@@ -110,7 +110,7 @@ def _known(table, case, field):
     if not reason:
         return []
     # a TRIAL_COUNT xfail accepts only that difference, so it cannot hide another one
-    raises = TrialCountMismatch if reason is TRIAL_COUNT else None
+    raises = TrialCountMismatchError if reason is TRIAL_COUNT else None
     return [pytest.mark.xfail(strict=True, reason=reason, raises=raises)]
 
 
@@ -255,9 +255,9 @@ def _real_sessions():
 _real_cache = {}
 
 
-def _real_python(name, z):
+def _real_python(root: Path, name, z):
     if name not in _real_cache:
-        folder = Path(REAL_DIR) / "inputs" / name
+        folder = root / "inputs" / name
         _real_cache[name] = python_sync(
             [folder / t for t in z["tiffs"]], folder / "log.mat"
         )
@@ -266,6 +266,10 @@ def _real_python(name, z):
 
 @pytest.mark.parametrize(("session", "field"), _real_sessions())
 def test_real_session_matches_matlab(session, field):
-    with _load(Path(REAL_DIR) / f"{session}.npz") as z:
+    assert REAL_DIR is not None  # Parametrization skips this test without it.
+    root = Path(REAL_DIR)
+    with _load(root / f"{session}.npz") as z:
         assert not str(z["error_message"]), f"MATLAB failed: {z['error_message']}"
-        assert_same(_real_python(session, z)[field], golden_field(z, field), field)
+        assert_same(
+            _real_python(root, session, z)[field], golden_field(z, field), field
+        )
