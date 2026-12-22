@@ -25,11 +25,14 @@ def runner(monkeypatch):
     converter = "tank_lab_to_nwb.convert_towers_task.towersnwbconverter"
     for name in ("tank_lab_to_nwb", converter.rpartition(".")[0], converter):
         monkeypatch.setitem(sys.modules, name, MagicMock())
-    sys.modules["u19_pipeline.nwb_production_utils"].validate_behavior_data_exists = (
-        lambda _key: (True, "")
+    monkeypatch.setattr(
+        "u19_pipeline.nwb_production_utils.validate_behavior_data_exists",
+        lambda _key: (True, ""),
     )
 
     spec = importlib.util.spec_from_file_location("run_nwb_export", SCRIPT)
+    assert spec is not None
+    assert spec.loader is not None
     script = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(script)
     monkeypatch.setattr(script, "_run_conversion_to_file", MagicMock(return_value=0.1))
@@ -52,7 +55,9 @@ def _run(monkeypatch, runner, *, validation=(True, {}), **fields):
     handler = sys.modules["u19_pipeline.automatic_job.nwb_export_handler"]
     handler.NwbExportHandler.process_validation.return_value = validation
     moved = []
-    tables.update_job_status = lambda _key, status, **_error: moved.append(status)
+    monkeypatch.setattr(
+        tables, "update_job_status", lambda _key, status, **_error: moved.append(status)
+    )
     try:
         runner.run(job_id=1, virmen_file=None, kilosort_dir=None, dry_run=False)
     except SystemExit:

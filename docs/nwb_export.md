@@ -92,11 +92,11 @@ in the code).
   cron loop. It shares `run_conversion_to_file` with the handler
   (imported from `u19_pipeline.nwb_export.conversion`) so behavior matches
   production, but it does its own thinner DATA_VALIDATION (only
-  `validate_behavior_data_exists`, `:181-192`) and VALIDATION (HDF5-only,
-  `:237-246`) — it does not run the ephys/imaging validators or NWB
-  Inspector that the handler runs. Useful for a manual/debug run of one job;
-  do not treat its validation as equivalent to the cronjob's. It refuses to
-  run a job that isn't `QUEUED` or `FAILED` (`:139-144`), and `--dry-run`
+  `validate_behavior_data_exists`), without the handler's ephys/imaging
+  validators. It checks the written file with the handler's
+  `process_validation` and leaves the job in VALIDATION for its owner to
+  review. Useful for a manual/debug run of one job. It refuses a job that
+  has a `source_request` or isn't `QUEUED` or `FAILED`, and `--dry-run`
   prints the intended transition sequence without touching the DB or disk.
 
 ## 2. How a modality gets wired in

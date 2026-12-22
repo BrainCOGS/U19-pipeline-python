@@ -4,8 +4,12 @@ CLI runner for a single NWB export job.
 Given a job ID that was submitted through the website, this script drives the
 full conversion pipeline:
 
-    QUEUED → DATA_VALIDATION → PROCESSING → VALIDATION → COMPLETED
-                                                         ↘ FAILED (any stage)
+    QUEUED → DATA_VALIDATION → PROCESSING → VALIDATION (ready for review)
+                                          ↘ FAILED (any stage)
+
+The job stops in VALIDATION, as with the queue worker: its owner reviews the file
+and requests the upload on the website. Jobs with a source selection are left to
+the worker.
 
 Usage
 -----
@@ -142,6 +146,12 @@ def run(
         )
         sys.exit(1)
 
+    if job.get("source_request") is not None:
+        log.error(
+            f"Job #{job_id} has a source selection, which only the queue worker converts."
+        )
+        sys.exit(1)
+
     export_params: dict = {}
     raw_params = job.get("export_parameters")
     if raw_params:
@@ -176,7 +186,7 @@ def run(
     log.info(f"  export_params: {export_params}")
     if dry_run:
         log.info(
-            "[DRY RUN] Would transition: QUEUED → DATA_VALIDATION → PROCESSING → VALIDATION → COMPLETED"
+            "[DRY RUN] Would transition: QUEUED → DATA_VALIDATION → PROCESSING → VALIDATION (ready for review)"
         )
         log.info("[DRY RUN] Exiting without any DB writes or file operations.")
         return
@@ -241,22 +251,17 @@ def run(
         sys.exit(1)
 
     # ── 4. VALIDATION ─────────────────────────────────────────────────────────
-    _transition(nwb_production, job_key, int(NwbExportStatusEnum.VALIDATION), dry_run)
+    # The worker's own check, so a file offered for review always passed it.
+    from u19_pipeline.automatic_job.nwb_export_handler import NwbExportHandler
 
-    try:
-        # Quick HDF5 integrity check: open the file and read root-level keys
-        import h5py
-
-        with h5py.File(output_path, "r") as f:
-            top_keys = list(f.keys())
-        log.info(f"  ✓ HDF5 readable; top-level groups: {top_keys}")
-    except Exception as exc:
-        _fail(nwb_production, job_key, exc, dry_run)
+    ok, error_info = NwbExportHandler.process_validation(job)
+    if not ok:
+        message = error_info.get("error_message") or "NWB validation failed."
+        _fail(nwb_production, job_key, RuntimeError(message), dry_run)
         sys.exit(1)
 
-    # ── 5. COMPLETED ──────────────────────────────────────────────────────────
-    _transition(nwb_production, job_key, int(NwbExportStatusEnum.COMPLETED), dry_run)
-    log.info(f"Job #{job_id} completed successfully → {output_path}")
+    _transition(nwb_production, job_key, int(NwbExportStatusEnum.VALIDATION), dry_run)
+    log.info(f"Job #{job_id} is ready for review → {output_path}")
 
 
 # ──────────────────────────────────────────────────────────────────────────────
