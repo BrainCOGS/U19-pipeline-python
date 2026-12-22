@@ -97,11 +97,11 @@ def details_metadata(details: dict, description: str) -> dict:
     else:
         subject["age"] = given.get("age", "P90D")
         missing += [] if "age" in given else ["age"]
-    text = "Details from the person who requested this export."
+    text = ["Details from the person who requested this export."] if given else []
     if missing:
         verb = "are not real values" if len(missing) > 1 else "is not a real value"
-        text += f" PLACEHOLDER: {' and '.join(missing)} {verb}."
-    out["subject"] = {**subject, "description": text}
+        text.append(f"PLACEHOLDER: {' and '.join(missing)} {verb}.")
+    out["subject"] = {**subject, "description": " ".join(text)}
     return out
 
 
