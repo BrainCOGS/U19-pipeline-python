@@ -1,0 +1,58 @@
+name: u19-alignment
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The u19-alignment workspace package on its own: only its own dependencies
+  # (numpy, tifffile from the `tiff` extra, and pytest for the tests), without u19-pipeline or
+  # datajoint, on every Python version requires-python allows.
+  alignment:
+    name: u19-alignment (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13", "3.14"]
+    defaults:
+      run:
+        # Its own pytest settings (pyproject.toml there), not the repo root's.
+        working-directory: packages/u19-alignment
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install u19-alignment alone
+        run: uv sync --locked --package u19-alignment --extra tiff
+
+      - name: Check that u19-pipeline and datajoint are not installed
+        run: |
+          uv run --no-sync python -I -c '
+          import importlib.util, sys
+          present = [m for m in ("u19_pipeline", "datajoint") if importlib.util.find_spec(m)]
+          sys.exit(f"installed but should not be: {present}" if present else 0)
+          '
+
+      # The root pyproject's override-dependencies (u19-alignment[tiff], so the
+      # converter's git requirement of it resolves to this workspace copy) keeps
+      # the member's dev group out of the lock, so pytest is added here.
+      - name: Run tests
+        run: uv run --no-sync --with 'pytest>=8.0.0' pytest -rs

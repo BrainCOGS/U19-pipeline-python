@@ -58,6 +58,7 @@ def prod(tmp_path):
         bin_dir / "python",
         'echo "python $*" >> "$STUB_LOG"; exit "${PYTHON_STATUS:-0}"',
     )
+    _stub(bin_dir / "uv", 'echo "uv $*" >> "$STUB_LOG"')
     _stub(bin_dir / "git", 'echo "git $*" >> "$STUB_LOG"')
     notifier = tmp_path / "notifier"
     _stub(notifier, 'echo "notify $*" >> "$STUB_LOG"')
@@ -582,7 +583,7 @@ def test_wrapper_runs_job_when_pull_fails(wrapper, prod):
 
 
 def test_pulling_wrappers_found():
-    assert len(PULLING_WRAPPERS) == 4
+    assert len(PULLING_WRAPPERS) == 5
 
 
 def test_warning_message(notification, monkeypatch):

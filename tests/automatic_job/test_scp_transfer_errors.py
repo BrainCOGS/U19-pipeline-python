@@ -256,7 +256,7 @@ def test_scp_retry_waits_between_attempts(fake_scp, tmp_path, monkeypatch):
     fake_scp(fail_times=2)
     waits = []
     monkeypatch.setattr(ft, "scp_retry_delays_s", (15, 45))
-    monkeypatch.setattr(ft.time, "sleep", waits.append)
+    monkeypatch.setattr(ft, "time", types.SimpleNamespace(sleep=waits.append))
 
     assert ft.scp_file_transfer_or_raise(str(tmp_path / "a"), "h:/b") == SUCCESS
     assert waits == [15, 45]

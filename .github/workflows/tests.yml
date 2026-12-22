@@ -33,10 +33,15 @@ jobs:
           # The `pipeline` extra (suite2p, cellpose, element-* git deps), so
           # the importorskip-guarded tests actually run. --require-extras
           # turns those skips into failures, so a broken install fails here
-          # instead of passing with everything skipped.
+          # instead of passing with everything skipped. The NWB tests have
+          # their own job, because the two extras can't be installed together.
           - python-version: "3.13"
             deps: pipeline
-            pytest-args: --require-extras
+            pytest-args: --require-extras --ignore=tests/nwb_export
+          # The `nwb` extra (tank-lab-to-nwb, neuroconv, nwbinspector).
+          - python-version: "3.13"
+            deps: nwb
+            pytest-args: --require-extras tests/nwb_export
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -63,6 +68,8 @@ jobs:
             )
             echo "Not installing: ${skip[*]}"
             uv sync --locked --extra pipeline "${skip[@]/#/--no-install-package=}"
+          elif [ "$DEPS" = nwb ]; then
+            uv sync --locked --extra nwb
           else
             uv sync --locked
           fi

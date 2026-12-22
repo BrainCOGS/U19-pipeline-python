@@ -89,7 +89,7 @@ The `U19-pipeline_python` repository defines the DataJoint tables for the U19 pr
   ```bash
   conda activate <environment_name>
   cd U19-pipeline_python
-  pip install -e .
+  pip install -e packages/u19-alignment -e .
   python initial_conf.py
   ```
   or
@@ -101,6 +101,41 @@ The `U19-pipeline_python` repository defines the DataJoint tables for the U19 pr
 
   + The `initial_conf.py`  script will store a global file with credentials to access DB and configuration variables/filepaths.
   + Now that the virtual modules are created to access the tables in the database, you can query and fetch from the database.
+
+## Production alignment rollout
+
+Before merging the alignment PR, activate `U19-pipeline_python_env3` on
+u19proc and verify it uses Python 3.12 or later. Install the alignment package
+from the PR head and verify the import in that environment.
+
+```bash
+conda activate U19-pipeline_python_env3
+python --version
+alignment_commit=$(git ls-remote https://github.com/BrainCOGS/U19-pipeline-python.git \
+  refs/heads/tabedzki/feat/u19-alignment | cut -f1)
+test -n "$alignment_commit" &&
+  python -m pip install "git+https://github.com/BrainCOGS/U19-pipeline-python.git@${alignment_commit}#subdirectory=packages/u19-alignment" &&
+  python -c "import u19_alignment"
+```
+
+After the merge and checkout update, switch to the editable workspace package
+from the updated repository root.
+
+```bash
+python -m pip install -e packages/u19-alignment
+python -c "import u19_alignment"
+```
+
+The automatic-job wrapper activates the environment, pulls the checkout, and
+runs Python. The missing-sync wrapper activates the same environment and runs
+the checkout directly. Neither step reinstalls Python packages. Apply the
+same rollout to pip-managed analysis environments that import
+`u19_pipeline.utils.ephys_utils` or `u19_pipeline.ephys_sync`. The stock
+cluster entry points use the sorter and Suite2p modules directly. Check
+custom jobs that import the U19 ephys modules in Spock's
+`u19_pipeline_python_env3`, Spockmk2's `BraincogsEphysSorters_Env`, and
+Tiger's `BrainCogsEphysSorters_env`. The uv-managed U19 checkout installs
+the workspace member through its lock.
 
 ## Development
 
