@@ -24,13 +24,32 @@ EXPLICIT_INPUTS = {
 RESUBMIT = "Queue it again on the NWB Export page"
 
 
+# The names the shared lab folder has on the lab's computers.
+LAB_ALIASES = (
+    "/braininit",
+    "braininit",
+    "/mnt/braininit",
+    "/Volumes/braininit",
+    "//cup.pni.princeton.edu/braininit",
+    "Z:",
+)
+
+
 def lab_path(value: str, base: Path | None = None, *, root: Path = DATA_ROOT) -> Path:
-    """A path stored in the database, on this host: under the shared braininit folder."""
-    path = value.replace("\\", "/")
-    _, found, rest = path.rpartition("braininit/Data/")
-    if found:
-        return root / rest
-    return Path(path) if path.startswith("/") else (base or root) / path
+    """A path stored in the database, on this host.
+
+    The website reads the same paths with ``registered_path`` in ``nwb_sources.py``.
+    Both have the same test cases.
+    """
+    path = Path(value.replace("\\", "/"))
+    for alias in map(Path, LAB_ALIASES):
+        if path.is_relative_to(alias):
+            return root.parent / path.relative_to(alias)
+    if path.parts[:1] == ("Data",):
+        return root.parent / path
+    if path.parts[:1] in {("Raw",), ("Processed",)}:
+        return root / path
+    return (base or root) / path
 
 
 def _is_raw(modality: dict) -> bool:

@@ -128,17 +128,26 @@ def test_a_raw_job_needs_one_recording():
         _build([_modality("ephys", "raw")], recordings=RECORDINGS[1:])
 
 
-@pytest.mark.parametrize(
-    "stored",
-    [
-        "/braininit/Data/Raw/a.mat",
-        "/mnt/cup/braininit/Data/Raw/a.mat",
-        r"\\cup.pni.princeton.edu\braininit\Data\Raw\a.mat",
-        "Raw/a.mat",
-    ],
-)
-def test_stored_paths_point_at_this_host(stored):
-    assert lab_path(stored) == DATA_ROOT / "Raw/a.mat"
+# The same cases are in tests/test_nwb_export.py of tech_calendar_streamlit.
+PATH_CASES = {
+    "/braininit/Data/Raw/a.mat": "Raw/a.mat",
+    "braininit/Data/Raw/a.mat": "Raw/a.mat",
+    "/mnt/braininit/Data/Raw/a.mat": "Raw/a.mat",
+    "/mnt/cup/braininit/Data/Raw/a.mat": "Raw/a.mat",
+    "/Volumes/braininit/Data/Raw/a.mat": "Raw/a.mat",
+    r"\\cup.pni.princeton.edu\braininit\Data\Raw\a.mat": "Raw/a.mat",
+    r"Z:\Data\Raw\a.mat": "Raw/a.mat",
+    "Data/Raw/a.mat": "Raw/a.mat",
+    "Raw/imaging/abc": "Raw/imaging/abc",
+    "Processed/imaging/abc": "Processed/imaging/abc",
+    "abc/scan": "Raw/imaging/abc/scan",
+}
+
+
+@pytest.mark.parametrize(("stored", "expected"), PATH_CASES.items())
+def test_stored_paths_match_the_website(stored, expected):
+    base = DATA_ROOT / "Raw" / "imaging"
+    assert lab_path(stored, base) == DATA_ROOT / expected
 
 
 def test_a_request_can_hold_one_suite2p_folder_per_field(tmp_path):
