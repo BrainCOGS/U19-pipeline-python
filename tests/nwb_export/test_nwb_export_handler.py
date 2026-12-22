@@ -342,3 +342,25 @@ class TestNwbExportHandler:
         valid, error = handler.process_data_validation(job)
         assert not valid
         assert "output_filepath" in error["error_message"]
+
+
+@pytest.mark.db
+def test_a_crashed_inspector_is_not_recorded_as_passed(nwb, tmp_path, monkeypatch):
+    """The report must not say NWB Inspector passed when it could not finish."""
+    h5py = pytest.importorskip("h5py")
+    nwbinspector = pytest.importorskip("nwbinspector")
+    from u19_pipeline.automatic_job.nwb_export_handler import NwbExportHandler
+
+    path = tmp_path / "file.nwb"
+    with h5py.File(path, "w") as file:
+        file["data"] = [1]
+
+    def crash(**_kwargs):
+        raise RuntimeError("inspector broke")
+
+    monkeypatch.setattr(nwbinspector, "inspect_nwbfile", crash)
+    key = add_job(nwb, output_filepath=str(path))
+    NwbExportHandler.process_validation((nwb.NwbExportJob & key).fetch1())
+    report = (nwb.NwbExportValidation & key).fetch1()
+    assert report["nwb_inspector_passed"] == 0
+    assert "inspector broke" in report["validation_report_json"]

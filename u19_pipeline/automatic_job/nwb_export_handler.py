@@ -512,7 +512,9 @@ class NwbExportHandler:
                     "nwbinspector not importable; skipping NWB Inspector (not a failure)."
                 )
             except Exception as exc:
-                # Inspector itself errored; record but do not crash validation.
+                # Inspector itself errored; the file can still be reviewed, but
+                # the report must not say it passed.
+                inspector_passed = False
                 print(f"NWB Inspector run failed: {exc}")
                 report_messages.append({"inspector_error": str(exc)})
 
