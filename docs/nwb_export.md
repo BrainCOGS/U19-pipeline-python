@@ -87,6 +87,14 @@ confirm. While a file has either, the website and `process_upload` refuse an upl
 public archive and name each value (`review_notes.py`). The sandbox takes such a file.
 Fix the source of the value, such as the subject's row in the database, then export again.
 
+**What the converter could not show** goes into the file as a correction to be confirmed:
+- A sorting that doesn't name its recording, when its spikes fit the raw voltage. If they
+  don't fit, the export is refused. With units of several probes and no raw data, only that
+  probe's units are left out.
+- Iterations whose pulse is uncertain, or missing from a NIDQ counter. Missing OneBox
+  pulses are estimated too, but need no confirmation. Every ephys file says in
+  `processing/ecephys/ephys_iteration_edges` which times are estimates.
+
 **Where the values come from** (issue #293)
 - Institution: "Princeton University", or `NWB_INSTITUTION` in the worker's environment.
 - Registered sessions: experimenter (the subject's owner, `lab.User.full_name`), lab
