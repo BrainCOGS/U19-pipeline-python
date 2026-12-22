@@ -108,16 +108,82 @@ def test_raw_jobs_export_the_linked_recording(name, kind, raw):
     ("modalities", "params", "rows", "message"),
     [
         (["behavior"], {}, {"behavior": ""}, "no registered ViRMEn log"),
-        (["ephys", "imaging"], {}, {}, "two jobs"),
         (["ephys"], {"selected_ephys_jobs": [5, 9]}, {}, r"imec0 \(jobs 5, 9\)"),
         (["ephys"], {"selected_ephys_jobs": [5, 77]}, {}, "no longer registered"),
-        (["imaging"], {}, {"processing": []}, "no longer registered"),
+        (
+            ["imaging"],
+            {"selected_imaging_jobs": [7]},
+            {"processing": []},
+            "no longer registered",
+        ),
     ],
 )
 def test_ambiguous_jobs_are_refused(modalities, params, rows, message):
     """The worker never picks a result the user did not choose."""
     with pytest.raises(ValueError, match=message):
         _build([_modality(name) for name in modalities], params, **rows)
+
+
+def _page(ephys=None, imaging=None, behavior=True, **changes):
+    """export_parameters as the first page wrote them. A list ticks the modality."""
+    return {
+        "include_behavior": behavior,
+        "include_ephys": ephys is not None,
+        "selected_ephys_jobs": ephys or [],
+        "include_imaging": imaging is not None,
+        "selected_imaging_jobs": imaging or [],
+        "dandiset_id": None,
+        **changes,
+    }
+
+
+BEHAVIOR = _modality("behavior", "towers_task")
+
+
+def test_a_choice_stored_only_in_the_parameters_is_kept():
+    """The page wrote no modality rows at first."""
+    request = _build([], _page(ephys=[5]))
+    assert list(request["recording"]["sorted"]) == ["imec0"]
+    request = _build([], _page(imaging=[7]))
+    assert request["recording"]["suite2p"][0].endswith("job_id_7")
+    assert "recording" not in _build([], _page())
+
+
+def test_preselected_jobs_of_an_unticked_modality_are_ignored():
+    """The page listed every job by default, also while the box was not ticked."""
+    params = _page(selected_ephys_jobs=[5, 6], selected_imaging_jobs=[7])
+    assert "recording" not in _build([BEHAVIOR], params)
+
+
+@pytest.mark.parametrize(
+    ("modalities", "params", "message"),
+    [
+        ([], {}, "does not say what to export"),
+        ([BEHAVIOR], _page(ephys=[]), "names no processed ephys results"),
+        ([_modality("imaging")], {}, "names no processed imaging results"),
+        ([], _page(ephys=[5], imaging=[7]), "two jobs"),
+        ([_modality("ephys", numbers=[5])], _page(), "lists ephys.*not ticked"),
+        (
+            [_modality("ephys", numbers=[5])],
+            _page(ephys=[5, 6]),
+            r"different ephys jobs \(5 and 5, 6\)",
+        ),
+        ([], _page(behavior=False, ephys=[5]), "without behavior"),
+        ([_modality("video")], {}, "video"),
+        ([_modality("ephys", numbers=[0, 1, 2])], {}, "ephys 2"),
+        ([_modality("ephys", "raw", numbers=[0])], {}, "only ephys 0"),
+    ],
+)
+def test_incomplete_or_contradictory_jobs_are_refused(modalities, params, message):
+    with pytest.raises(ValueError, match=message):
+        _build(modalities, params)
+
+
+def test_numbers_can_name_every_probe():
+    """Jobs submitted without the page name probes, not pipeline jobs."""
+    processing = [job for job in PROCESSING if job["job_id"] != 9]
+    request = _build([_modality("ephys", numbers=[0, 1])], processing=processing)
+    assert list(request["recording"]["sorted"]) == ["imec0", "imec1"]
 
 
 def test_a_raw_job_needs_one_recording():

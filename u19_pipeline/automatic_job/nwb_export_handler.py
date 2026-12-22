@@ -97,16 +97,18 @@ def _adopt_old_job(job: dict) -> None:
     params = _parse_export_params(job.get("export_parameters"))
     if EXPLICIT_INPUTS & set(params) or os.environ.get("NWB_EXPORT_DATA_ROOT"):
         return
+    if not params and job.get("export_parameters") not in (None, "", "{}"):
+        raise ValueError("The export parameters of this old job cannot be read.")
     key = {"nwb_job_id": job["nwb_job_id"]}
-    modalities = [
-        {
-            **row,
-            "numbers": _parse_number_list(
-                row.get("probe_numbers") or row.get("fov_numbers")
-            ),
-        }
-        for row in (nwb_production.NwbExportModality & key).fetch(as_dict=True)
-    ]
+    modalities = []
+    for row in (nwb_production.NwbExportModality & key).fetch(as_dict=True):
+        stored = row.get("probe_numbers") or row.get("fov_numbers")
+        numbers = _parse_number_list(stored)
+        if stored and not numbers:
+            raise ValueError(
+                f"The {row['modality_name']} numbers of this old job cannot be read."
+            )
+        modalities.append({**row, "numbers": numbers})
     session = {field: job[field] for field in acquisition.Session().primary_key}
     schema = str(nwb_production.schema.database)
     adopted = {

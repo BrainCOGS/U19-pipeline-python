@@ -357,6 +357,26 @@ class TestNwbExportHandler:
         name = f"NWB/{nwb.schema.database}/{job['nwb_job_id']}.nwb"
         assert saved["output_filepath"].endswith(name)
 
+    @pytest.mark.parametrize(
+        ("params", "numbers", "message"),
+        [
+            ("{'include_ephys': True, 'selected", None, "parameters"),
+            ("{'include_ephys': True}", "[5, 6", "numbers"),
+        ],
+    )
+    def test_unreadable_old_choices_are_refused(
+        self, nwb, handler, params, numbers, message
+    ):
+        """A choice that was cut off must not turn into another export."""
+        from u19_pipeline.automatic_job import nwb_export_handler as module
+
+        job = add_job(nwb, export_parameters=params)
+        if numbers:
+            row = {"modality_name": "ephys", "modality_type": "processed"}
+            nwb.NwbExportModality.insert1({**job, **row, "probe_numbers": numbers})
+        with pytest.raises(ValueError, match=f"{message} .* cannot be read"):
+            module._adopt_old_job((nwb.NwbExportJob & job).fetch1())
+
     def test_jobs_that_name_their_inputs_are_left_alone(self, nwb, handler):
         from u19_pipeline.automatic_job import nwb_export_handler as module
 

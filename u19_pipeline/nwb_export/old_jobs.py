@@ -57,26 +57,83 @@ def _is_raw(modality: dict) -> bool:
     return str(modality.get("modality_type")) in {"raw", "2", "4"}
 
 
+def _listed(numbers) -> str:
+    return ", ".join(map(str, sorted(numbers)))
+
+
+def _requested(modalities: list[dict], params: dict) -> dict | None:
+    """The one modality to export with behavior, from both places that name it.
+
+    The first page stored its choices in ``export_parameters``, and later also as
+    modality rows. ``jobs`` are the pipeline jobs chosen; ``numbers`` are probes or
+    fields, for a job that names no pipeline jobs.
+    """
+    rows = {row["modality_name"]: row for row in modalities}
+    if unknown := set(rows) - {"behavior", *MODALITIES}:
+        raise ValueError(
+            f"This old job asks for {', '.join(sorted(unknown))}, which is not supported."
+        )
+    if not rows and not any(f"include_{name}" in params for name in MODALITIES):
+        raise ValueError(f"This old job does not say what to export. {RESUBMIT}.")
+    if params.get("include_behavior") is False:
+        raise ValueError(
+            "This old job asks for a file without behavior, which is not supported. "
+            f"{RESUBMIT}."
+        )
+    wanted = []
+    for name in MODALITIES:
+        row, ticked = rows.get(name), params.get(f"include_{name}")
+        if ticked is False and row:
+            raise ValueError(
+                f"This old job lists {name}, but {name} was not ticked. {RESUBMIT}."
+            )
+        if not row and not ticked:
+            continue  # The page kept jobs preselected under an unticked box.
+        row = row or {"modality_name": name, "modality_type": "processed"}
+        jobs = {int(job) for job in params.get(f"selected_{name}_jobs") or []}
+        numbers = {int(number) for number in row.get("numbers") or []}
+        if jobs and numbers and jobs != numbers:
+            raise ValueError(
+                f"This old job names different {name} jobs ({_listed(numbers)} and "
+                f"{_listed(jobs)}). {RESUBMIT}."
+            )
+        if _is_raw(row) and (jobs or numbers):
+            raise ValueError(
+                f"This old job asks for raw data of only {name} "
+                f"{_listed(jobs or numbers)}, but a raw export holds the whole "
+                f"recording. {RESUBMIT}."
+            )
+        if not (_is_raw(row) or jobs or numbers):
+            raise ValueError(
+                f"This old job names no processed {name} results. {RESUBMIT}."
+            )
+        wanted.append({**row, "jobs": jobs, "numbers": numbers})
+    if len(wanted) > 1:
+        raise ValueError(
+            "This old job asks for ephys and imaging in one file, which is not "
+            f"supported. {RESUBMIT} as two jobs."
+        )
+    return wanted[0] if wanted else None
+
+
 def _choose_results(
-    name: str, modality: dict, params: dict, recordings: set, processing: list[dict]
+    name: str, modality: dict, recordings: set, processing: list[dict]
 ) -> list[dict]:
     """The pipeline jobs the user picked, one for each probe or field."""
-    selected = {int(job_id) for job_id in params.get(f"selected_{name}_jobs") or []}
-    numbers = modality.get("numbers") or []
+    key = "job_id" if modality["jobs"] else "fragment_number"
+    chosen = modality["jobs"] or modality["numbers"]
     rows = [
         row
         for row in processing
         if row["recording_id"] in recordings
         and row["recording_process_post_path"]
-        and (
-            row["job_id"] in selected
-            if selected
-            else not numbers or row["fragment_number"] in numbers
-        )
+        and row[key] in chosen
     ]
-    if not rows or selected - {row["job_id"] for row in rows}:
+    if missing := chosen - {row[key] for row in rows}:
+        kind = f"{name} jobs" if modality["jobs"] else name
         raise ValueError(
-            f"The processed {name} results of this old job are no longer registered. {RESUBMIT}."
+            f"The processed results of {kind} {_listed(missing)} are no longer "
+            f"registered. {RESUBMIT}."
         )
     by_fragment: dict = {}
     for row in sorted(rows, key=lambda row: row["job_id"]):
@@ -123,15 +180,9 @@ def build_request(
         "session": {field: str(value) for field, value in session.items()},
         "behavior_path": str(lab_path(behavior, root=root)),
     }
-    wanted = [row for row in modalities if row["modality_name"] in MODALITIES]
-    if not wanted:
+    modality = _requested(modalities, params)
+    if modality is None:
         return request
-    if len(wanted) > 1:
-        raise ValueError(
-            "This old job asks for ephys and imaging in one file, which is not "
-            f"supported. {RESUBMIT} as two jobs."
-        )
-    [modality] = wanted
     name = modality["modality_name"]
     kind = MODALITIES[name]
     linked = {
@@ -140,9 +191,7 @@ def build_request(
         if row["recording_modality"] == kind
     }
     raw = _is_raw(modality)
-    results = (
-        [] if raw else _choose_results(name, modality, params, set(linked), processing)
-    )
+    results = [] if raw else _choose_results(name, modality, set(linked), processing)
     ids = {row["recording_id"] for row in results} or set(linked)
     if len(ids) != 1:
         problem = "several" if ids else "no"
@@ -190,7 +239,9 @@ def request_for_job(session: dict, modalities: list[dict], params: dict) -> dict
         "recording_id", "recording_modality", "recording_directory", as_dict=True
     )
     processing = []
-    if any(row["modality_name"] in MODALITIES for row in modalities):
+    if any(row["modality_name"] in MODALITIES for row in modalities) or any(
+        params.get(f"include_{name}") for name in MODALITIES
+    ):
         # Its module imports the element packages, which the worker does not install.
         process = dj.create_virtual_module(
             "recording_process",
