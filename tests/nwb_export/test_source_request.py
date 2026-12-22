@@ -539,6 +539,50 @@ def test_sorted_units_go_through_the_converters_session_path(tmp_path, monkeypat
         )
 
 
+@pytest.mark.filterwarnings("ignore:The 'future.infer_string' option")
+def test_a_probe_the_converter_leaves_out_takes_no_raw_data_with_it(
+    tmp_path, monkeypatch
+):
+    pytest.importorskip("tank_lab_to_nwb", exc_type=ImportError)
+    from types import SimpleNamespace
+
+    import h5py
+    from tank_lab_to_nwb.ephys import convert_session, spikeglx_layout  # type: ignore[ty:import-not-found]  # NWB extra.
+
+    names, written = ["imec0", "imec1"], ["imec1"]
+    probes = []
+    for name in names:
+        ap = SimpleNamespace(bin_path=tmp_path / f"{name}.ap.bin")
+        ap.bin_path.touch()
+        probes.append(SimpleNamespace(device=name, ap=ap, lf=None))
+    run = SimpleNamespace(folder=tmp_path / "recording", probes=probes)
+    monkeypatch.setattr(spikeglx_layout, "find_recording", lambda _: run)
+
+    def convert(_log, _raw_folder, path, _sorter_folders, **_options):
+        with h5py.File(path, "w") as file:
+            for name in written:
+                file.create_group(f"processing/ecephys/sorting_{name}")
+
+    monkeypatch.setattr(convert_session, "convert_to_file", convert)
+    chosen = {name: str(_sorting(tmp_path, f"run_g0_{name}")) for name in names}
+    output = tmp_path / "output" / "42.nwb"
+
+    def export(raw):
+        request = _ephys_request(tmp_path, raw=raw, sorted=chosen)
+        source_request.convert_sources(
+            _resolve(request, tmp_path), output, metadata={}, session_date=None
+        )
+
+    with pytest.raises(ValueError, match="sorting of imec0 .* lack that probe's raw"):
+        export(["ap"])
+    assert not output.exists()
+    # Without raw data the file's correction says all of it.
+    export([])
+    written.append("imec0")
+    export(["ap"])
+    assert output.exists()
+
+
 IMAGING = {"modality": "imaging"}
 EPHYS = {"modality": "electrophysiology"}
 

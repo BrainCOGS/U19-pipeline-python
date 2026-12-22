@@ -426,14 +426,43 @@ def _convert_ephys(
             else companions_of(laser_channel=sources.laser_channel)
         ),
     )
+    if sources.raw:
+        _check_every_probe_is_written(output, sources.sorted_units)
+
+
+def _check_every_probe_is_written(output: Path, probes) -> None:
+    """Refuse a file without the raw data of a probe that was asked for.
+
+    The converter leaves out a probe whose sorting doesn't name its recording and
+    doesn't fit the raw voltage. Its note then mentions the units, not the raw data.
+    """
+    import h5py
+
+    with h5py.File(output) as file:
+        written = file["processing/ecephys"]
+        missing = sorted(name for name in probes if f"sorting_{name}" not in written)
+    if missing:
+        raise ValueError(
+            f"The sorting of {', '.join(missing)} doesn't say which recording it was "
+            "made from, and its spikes don't fit this one, so the file would lack that "
+            "probe's raw data too. Choose another sorting, or export the raw data and "
+            "the sorted units separately."
+        )
 
 
 def _convert_raw_ephys(
     sources: Sources, raw, output: Path, metadata: dict, session_date: date | None
 ) -> None:
-    """Raw data without units; ``convert_to_file`` writes only the sorted probes."""
+    """Raw data without units; ``convert_to_file`` writes only the sorted probes.
+
+    The converter has no public function for the tables that say how each iteration was
+    timed, or for their check, so this uses its private ones. The pin keeps them stable.
+    """
+    import h5py
     from pynwb import NWBHDF5IO  # type: ignore[ty:import-not-found]  # NWB extra.
+    from tank_lab_to_nwb.ephys import verify  # type: ignore[ty:import-not-found]  # NWB extra.
     from tank_lab_to_nwb.ephys.companions import add_companions, companions_of  # type: ignore[ty:import-not-found]  # NWB extra.
+    from tank_lab_to_nwb.ephys.convert import _add_ecephys_tables  # type: ignore[ty:import-not-found]  # NWB extra.
     from tank_lab_to_nwb.ephys.probe import add_probe_electrodes  # type: ignore[ty:import-not-found]  # NWB extra.
     from tank_lab_to_nwb.ephys.raw import add_raw_ephys, verify_raw_ephys  # type: ignore[ty:import-not-found]  # NWB extra.
     from tank_lab_to_nwb.ephys.session import build_session_sync  # type: ignore[ty:import-not-found]  # NWB extra.
@@ -453,6 +482,8 @@ def _convert_raw_ephys(
     }
     if not electrodes:
         raise ValueError("No SpikeGLX probes could be aligned to the behavior log.")
+    # The corrections refer to these tables, which flag each estimated iteration.
+    _add_ecephys_tables(nwbfile, sync, [])
     options = {"raw_folder": raw.folder, "bands": sources.raw}
     add_raw_ephys(nwbfile, sync, electrodes, **options)
     if sources.laser_channel is not None:
@@ -462,6 +493,9 @@ def _convert_raw_ephys(
     with NWBHDF5IO(str(output), "w") as io:
         io.write(nwbfile)
     verify_round_trip(sync.session, output)
+    with h5py.File(output) as file:
+        verify._check_iterations(file, sync)
+        verify._check_estimates(file, sync)
     verify_raw_ephys(output, sync, electrodes, **options)
 
 
