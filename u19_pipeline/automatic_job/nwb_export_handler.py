@@ -24,6 +24,7 @@ from u19_pipeline.nwb_export.dandi.instance import SERVERS
 from u19_pipeline.nwb_export.dandi.upload_client import sha256_of
 from u19_pipeline.nwb_export.old_jobs import EXPLICIT_INPUTS, lab_path, request_for_job
 from u19_pipeline.nwb_export.reservation import reserve_queue_pass
+from u19_pipeline.nwb_export.review_notes import review_notes
 from u19_pipeline.nwb_export.source_request import (
     DATA_ROOT,
     convert_sources,
@@ -696,6 +697,9 @@ class NwbExportHandler:
                     error_info["error_message"] = (
                         f"NWB schema validation returned {len(schema_errors)} error(s)."
                     )
+
+            if hdf5_ok:
+                report_messages = [*review_notes(output_path), *report_messages]
 
             validation_passed = hdf5_ok and errors_count == 0
 
