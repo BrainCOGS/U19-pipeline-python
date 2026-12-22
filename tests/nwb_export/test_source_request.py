@@ -16,7 +16,9 @@ def _request(root: Path, **extra) -> dict:
 def test_manual_behavior_needs_no_session(tmp_path):
     request = _request(tmp_path)
     paths = source_request.resolve_sources(request, root=tmp_path)
-    assert paths == (Path(request["behavior_path"]), None, None, [])
+    assert paths == source_request.Sources(
+        Path(request["behavior_path"]), None, None, []
+    )
 
 
 def test_imaging_uses_original_stack_files(tmp_path):
@@ -113,3 +115,61 @@ def test_failed_conversion_does_not_publish_partial_output(tmp_path, monkeypatch
     with pytest.raises(ValueError, match="conversion interrupted"):
         source_request.convert_sources(paths, output, metadata={}, session_date=None)
     assert list(output.parent.iterdir()) == []
+
+
+def _ephys_request(root: Path, **options) -> dict:
+    (root / "recording").mkdir(exist_ok=True)
+    selected = {"modality": "electrophysiology", "path": str(root / "recording")}
+    return _request(root, recording={**selected, **options})
+
+
+def test_ephys_channels_reach_the_sources(tmp_path):
+    """Analog behavior lines and the laser input come from the request."""
+    request = _ephys_request(
+        tmp_path,
+        behavior_lines={"source": "analog", "channels": [1, 2]},
+        laser_channel=3,
+    )
+    sources = source_request.resolve_sources(request, root=tmp_path)
+    assert sources.behavior_lines == {"source": "analog", "channels": (1, 2)}
+    assert sources.laser_channel == 3
+
+    plain = source_request.resolve_sources(_ephys_request(tmp_path), root=tmp_path)
+    assert (plain.behavior_lines, plain.laser_channel) == (None, None)
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"behavior_lines": "analog"},
+        {"behavior_lines": {"source": "digital", "channels": [1, 2]}},
+        {"behavior_lines": {"source": "analog", "channels": [1, 1]}},
+        {"behavior_lines": {"source": "analog", "channels": [1]}},
+        {"behavior_lines": {"source": "analog", "channels": [-1, 2]}},
+        {"behavior_lines": {"source": "analog", "channels": [1, 2], "other": 1}},
+        {"laser_channel": "3"},
+        {"laser_channel": -1},
+        {
+            "laser_channel": 1,
+            "behavior_lines": {"source": "analog", "channels": [1, 2]},
+        },
+    ],
+)
+def test_bad_ephys_channels_are_refused(tmp_path, options):
+    with pytest.raises(ValueError, match="channel"):
+        source_request.resolve_sources(
+            _ephys_request(tmp_path, **options), root=tmp_path
+        )
+
+
+def test_imaging_requests_have_no_channels(tmp_path):
+    (tmp_path / "a.tif").touch()
+    selected = {
+        "modality": "imaging",
+        "path": str(tmp_path / "a.tif"),
+        "laser_channel": 3,
+    }
+    with pytest.raises(ValueError, match="channel"):
+        source_request.resolve_sources(
+            _request(tmp_path, recording=selected), root=tmp_path
+        )

@@ -18,6 +18,10 @@ class Sources(NamedTuple):
     modality: str | None
     recording: Path | None
     tiffs: list[Path]
+    # Ephys only: where the sync file carries ViRMEn's pulses when they are on
+    # analog inputs, and the analog input with the laser command gate.
+    behavior_lines: dict | None = None
+    laser_channel: int | None = None
 
 
 def _under_root(value: object, root: Path) -> Path:
@@ -48,6 +52,33 @@ def _check_recording_tree(folder: Path, root: Path) -> None:
                     pending.append(entry.path)
 
 
+def _is_channel(value: object) -> bool:
+    return type(value) is int and value >= 0
+
+
+def _ephys_channels(selected: dict) -> tuple[dict | None, int | None]:
+    """The analog inputs named in the request, or None for the converter's defaults."""
+    lines, laser = selected.get("behavior_lines"), selected.get("laser_channel")
+    channels: list = []
+    if lines is not None:
+        channels = lines.get("channels") if isinstance(lines, dict) else None
+        if (
+            not isinstance(channels, (list, tuple))
+            or set(lines) != {"source", "channels"}
+            or lines["source"] != "analog"
+            or len(channels) != 2
+            or not all(map(_is_channel, channels))
+            or channels[0] == channels[1]
+        ):
+            raise ValueError(
+                "Analog behavior lines need two different input channels (trial, iteration)."
+            )
+        lines = {"source": "analog", "channels": tuple(channels)}
+    if laser is not None and (not _is_channel(laser) or laser in channels):
+        raise ValueError("The laser command needs its own analog input channel.")
+    return lines, laser
+
+
 def resolve_sources(request: dict, *, root: Path = DATA_ROOT) -> Sources:
     if request.get("version") not in (1, 2) or request.get("source") not in {
         "registered_session",
@@ -69,10 +100,13 @@ def resolve_sources(request: dict, *, root: Path = DATA_ROOT) -> Sources:
         raise ValueError("Choose a recording within the Data directory.")
     if recording.is_dir():
         _check_recording_tree(recording, root)
+    behavior_lines, laser_channel = _ephys_channels(selected)
     if modality == "electrophysiology":
         if not recording.is_dir():
             raise ValueError("Choose a SpikeGLX recording folder.")
-        return Sources(behavior, modality, recording, [])
+        return Sources(behavior, modality, recording, [], behavior_lines, laser_channel)
+    if behavior_lines or laser_channel is not None:
+        raise ValueError("Only SpikeGLX recordings have analog input channels.")
 
     if recording.is_file():
         tiffs = [recording] if recording.suffix.lower() in TIFF_SUFFIXES else []
@@ -143,6 +177,7 @@ def _convert_raw_ephys(
     sources: Sources, output: Path, metadata: dict, session_date: date | None
 ) -> None:
     from pynwb import NWBHDF5IO  # type: ignore[ty:import-not-found]  # NWB extra.
+    from tank_lab_to_nwb.ephys.companions import add_companions, companions_of  # type: ignore[ty:import-not-found]  # NWB extra.
     from tank_lab_to_nwb.ephys.probe import add_probe_electrodes  # type: ignore[ty:import-not-found]  # NWB extra.
     from tank_lab_to_nwb.ephys.raw import add_raw_ephys, verify_raw_ephys  # type: ignore[ty:import-not-found]  # NWB extra.
     from tank_lab_to_nwb.ephys.session import build_session_sync  # type: ignore[ty:import-not-found]  # NWB extra.
@@ -162,7 +197,12 @@ def _convert_raw_ephys(
             if stream
         ),
     )
-    sync = build_session_sync(raw.folder, sources.behavior, session_date=session_date)
+    sync = build_session_sync(
+        raw.folder,
+        sources.behavior,
+        session_date=session_date,
+        behavior_lines=sources.behavior_lines,
+    )
     nwbfile = build_nwbfile(sync.session, metadata)
     electrodes = {
         name: add_probe_electrodes(nwbfile, stream.bin_path, location="unknown").rows
@@ -172,6 +212,10 @@ def _convert_raw_ephys(
         raise ValueError("No SpikeGLX probes could be aligned to the behavior log.")
     options = {"raw_folder": raw.folder, "bands": ("ap", "lf")}
     add_raw_ephys(nwbfile, sync, electrodes, **options)
+    if sources.laser_channel is not None:
+        add_companions(
+            nwbfile, sync, companions_of(laser_channel=sources.laser_channel)
+        )
     with NWBHDF5IO(str(output), "w") as io:
         io.write(nwbfile)
     verify_round_trip(sync.session, output)
