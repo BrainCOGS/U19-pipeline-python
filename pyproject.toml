@@ -66,6 +66,8 @@ nwb = [
     "tank-lab-to-nwb; python_version < '3.14'",
     # The worker inspects each file before it is offered for review.
     "nwbinspector; python_version < '3.14'",
+    # The upload to DANDI.
+    "dandi; python_version < '3.14'",
     # DataJoint lookups for ephys validation and imaging input discovery.
     "element-array-ephys @ git+https://github.com/BrainCOGS/element-array-ephys.git ; python_version < '3.14'",
     "element-calcium-imaging @ git+https://github.com/BrainCOGS/element-calcium-imaging.git ; python_version < '3.14'",

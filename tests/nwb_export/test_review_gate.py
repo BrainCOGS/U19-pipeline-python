@@ -111,6 +111,7 @@ def test_only_a_requested_upload_uploads(worker, monkeypatch):
 def _upload(worker, monkeypatch, rows, **fields):
     """process_upload with these DANDI rows and a key saved for each server."""
     client = MagicMock()
+    client.return_value.upload.return_value = "asset-id"
     monkeypatch.setattr(upload_client, "DandiUploadClient", client)
     tables = worker.nwb_production
     tables.NwbExportJobDandi.__and__.return_value.fetch.return_value = [
@@ -156,9 +157,10 @@ def test_upload_uses_the_recorded_server_and_its_key(worker, monkeypatch, server
     client.assert_called_once_with(
         api_key=f"{server}-key", dandiset_id="000003", sandbox=server == "sandbox"
     )
-    client.return_value.upload.assert_called_once_with(OUTPUT, sha256=HASH)
+    client.return_value.upload.assert_called_once_with(OUTPUT, sha256=HASH, label=None)
     recorded = worker.nwb_production.NwbExportJobDandi.return_value.update1.call_args
     assert recorded.args[0]["dandi_instance"] == server
+    assert recorded.args[0]["dandi_asset_id"] == "asset-id"
 
 
 def test_a_key_of_the_other_server_is_not_used(worker, monkeypatch):

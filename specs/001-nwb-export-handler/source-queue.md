@@ -119,6 +119,15 @@ job can have one upload per server. The worker uses only the server recorded for
 upload, with the key saved for that server. A missing or unknown server is never sent;
 the job goes back to review.
 
+The file check records the file's SHA256, and the worker compares the copy it is about to
+send. A file that changed since review is refused; **Rerun job** then checks it again.
+
+DANDI names a file by subject, session and modalities, and the session is only the date.
+The worker adds what the file holds, so exports of one session don't collide, for example
+`sub-X_ses-20260224_desc-units-imec0_ecephys.nwb` (`upload_label` in
+`source_request.py`). It never replaces a file: the same content counts as uploaded, and
+other content at that path is refused with a message.
+
 After an upload to one server, the owner can send the same file to the other
 (COMPLETED → UPLOAD). A second upload to the same server is refused.
 
@@ -138,7 +147,8 @@ lists several results for one probe or field of view, or both ephys and imaging,
 of guessing. Jobs that name their inputs in `export_parameters` keep the session-based path.
 
 That page stored a dandiset when a job was submitted, before anyone reviewed the file.
-Such a choice never starts an upload: the job waits in review.
+Such a choice never starts an upload: the job waits in review. The page also let the output
+path be anything, so the worker only accepts an `.nwb` file inside the Data folders.
 
 ## What the website path leaves out
 

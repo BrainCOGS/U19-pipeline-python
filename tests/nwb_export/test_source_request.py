@@ -500,3 +500,39 @@ def test_sorted_units_go_through_the_converters_session_path(tmp_path, monkeypat
         source_request.convert_sources(
             _resolve(request, tmp_path), output, metadata={}, session_date=None
         )
+
+
+IMAGING = {"modality": "imaging"}
+EPHYS = {"modality": "electrophysiology"}
+
+
+@pytest.mark.parametrize(
+    ("recording", "number", "label"),
+    [
+        (None, None, None),
+        (None, 0, None),
+        (None, 2, "session2"),
+        (IMAGING, 0, "raw"),
+        ({**IMAGING, "raw": False, "suite2p": "/x"}, 0, "suite2p"),
+        ({**IMAGING, "raw": True, "suite2p": ["/x"]}, 0, "raw-suite2p"),
+        (EPHYS, 0, "ap-lf"),
+        (
+            {**EPHYS, "raw": ["ap"], "sorted": {"imec0": "/x"}},
+            1,
+            "session1-ap-units-imec0",
+        ),
+        (
+            {**EPHYS, "raw": [], "sorted": {"imec1": "/", "imec0": "/"}},
+            0,
+            "units-imec0-imec1",
+        ),
+    ],
+)
+def test_exports_of_one_day_get_their_own_dandi_label(recording, number, label):
+    """Issue #290: DANDI's own names have only the subject, the date and modalities."""
+    request = {"version": 3, "recording": recording}
+    assert source_request.upload_label(request, number) == label
+
+
+def test_a_session_based_job_has_no_label():
+    assert source_request.upload_label(None, 0) is None

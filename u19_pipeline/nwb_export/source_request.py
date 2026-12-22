@@ -296,6 +296,23 @@ def job_output(job: dict, *, queue_schema: str | None, root: Path = DATA_ROOT) -
     return path
 
 
+def upload_label(request: dict | None, session_number: int | None) -> str | None:
+    """What sets this file apart from other exports of the same day, for its DANDI name.
+
+    DANDI names a file by subject, session ID and modalities, and the converter's
+    session ID is only the date. None means behavior alone, or a session-based job.
+    """
+    parts = [f"session{session_number}"] if session_number else []
+    if selected := (request or {}).get("recording"):
+        raw = _raw_choice(selected)
+        parts += ["raw"] if raw == ("tiff",) else raw
+        if probes := selected.get("sorted"):
+            parts += ["units", *sorted(probes)]
+        if selected.get("suite2p"):
+            parts.append("suite2p")
+    return "-".join(parts) or None
+
+
 def _ensure_disk_space(output: Path, inputs) -> None:
     size = sum(path.stat().st_size for path in inputs)
     if shutil.disk_usage(output.parent).free < size:

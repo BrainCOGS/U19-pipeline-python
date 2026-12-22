@@ -358,7 +358,9 @@ class TestNwbExportHandler:
         from u19_pipeline.automatic_job import nwb_export_handler
         from u19_pipeline.nwb_export.dandi import upload_client
 
-        monkeypatch.setattr(upload_client, "DandiUploadClient", MagicMock())
+        client = MagicMock()
+        client.return_value.upload.return_value = "asset-id"
+        monkeypatch.setattr(upload_client, "DandiUploadClient", client)
         monkeypatch.setattr(nwb, "get_dandi_api_key", lambda _user, _server: "key")
         monkeypatch.setattr(nwb_export_handler, "_find_old_output", lambda _: __file__)
         job = add_job(nwb, status_id=4, nwb_file_hash=HASH)

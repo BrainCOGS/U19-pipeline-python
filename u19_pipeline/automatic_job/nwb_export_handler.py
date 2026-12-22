@@ -30,6 +30,7 @@ from u19_pipeline.nwb_export.source_request import (
     job_output,
     resolve_sources,
     session_matches,
+    upload_label,
 )
 from u19_pipeline.nwb_export_enums import NwbExportStatusEnum
 from u19_pipeline.nwb_production_utils import (
@@ -794,15 +795,18 @@ class NwbExportHandler:
             print(
                 f"Uploading job {job['nwb_job_id']} to {server.name} dandiset {dandiset_id}..."
             )
-            DandiUploadClient(
+            asset_id = DandiUploadClient(
                 api_key=api_key, dandiset_id=dandiset_id, sandbox=server.sandbox
-            ).upload(output_path, sha256=job["nwb_file_hash"])
+            ).upload(
+                output_path,
+                sha256=job["nwb_file_hash"],
+                label=upload_label(_source_request(job), job.get("session_number")),
+            )
 
-            # The neuroconv upload returns organised file paths, not a DANDI
-            # asset id, so dandi_asset_id stays NULL.
             finished = {
                 **upload_pk,
                 "upload_status": 1,
+                "dandi_asset_id": asset_id,
                 "upload_timestamp": datetime.now(),
                 "upload_error_message": None,
             }

@@ -71,6 +71,7 @@ Do steps 1 to 7 with the test database (`u19_test_`) first, then with production
 7. **Finish the old jobs.** After the next cron runs, the unfinished ones from step 3 should
    be "Ready for review (3)". A job whose upload had already finished becomes "Completed (6)".
    No old job uploads by itself, even if a dandiset was chosen when it was submitted.
+   Files that were already in review are checked again, because no hash was recorded for them.
    Then have their owners use **Rerun job** on the failed ones. Look at the error of any
    that fail again. Some must be queued again on **NWB Export**, for example a job that
    listed several sortings of one probe; its error says so.
