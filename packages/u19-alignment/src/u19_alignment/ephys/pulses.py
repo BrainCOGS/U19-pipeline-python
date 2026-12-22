@@ -1263,6 +1263,25 @@ def main_ephys_fix_sync_code(
     return 1, result
 
 
+def _pulses_follow_log(edges, logged, rate):
+    """Whether `edges` are the first pulses of a trial logged at `logged` (s), with none missing or extra between them.
+
+    Single frames can't be compared: a pulse is often 10 ms off its logged time, and a stalled frame (~350 ms) lands
+    one iteration later in the log than on the line. But that jitter doesn't add up, while a missing pulse moves every
+    later one by a whole frame. So this compares the median offset of the first pulses with that of the last ones.
+    On Ryan Cho's recordings the two differ by at most 0.1 frame with every pulse there, and by 1 with one missing.
+    A pulse missing among the outermost few of either end isn't seen.
+    """
+    if edges.size < 3:
+        return True
+    offset = (edges - edges[0]) / rate - (logged[: edges.size] - logged[0])
+    window = min(9, edges.size // 3)
+    frame = np.median(np.diff(logged))
+    # The first pulse is left out: it keeps its own delay to the trial's start.
+    shift = np.median(offset[-window:]) - np.median(offset[1 : window + 1])
+    return bool(abs(shift) < frame / 2)
+
+
 def _is_truncated_final_trial(trial_line, iteration_line, rate, behavior_time):
     """Check that the last trial's pulses stop at the end of the recording."""
     starts, _ = get_idx_trial_start(trial_line)
@@ -1273,22 +1292,19 @@ def _is_truncated_final_trial(trial_line, iteration_line, rate, behavior_time):
     edges = _pulse_edges_by_trial(starts, iteration_line, rate, counts)[-1]
     if not 0 < edges.size < logged.size:
         return False
+    intervals = np.diff(logged)
+    if not np.all(np.isfinite(intervals) & (intervals > 0)):
+        return False
 
-    expected = np.diff(logged[: edges.size + 1])
-    if not np.all(np.isfinite(expected) & (expected > 0)):
+    # Without its first pulse, a trial would look like a prefix that starts one iteration late. On Ryan Cho's
+    # recordings the first pulse is at most 5.3 ms from the trial's, and the second at least 7.4 ms after it.
+    if abs(edges[0] - (starts[-1] + 1)) / rate > 0.0065:
         return False
-    # A missing first pulse can otherwise look like a prefix on a periodic
-    # clock. Allow the rig's TTL lead, bounded by half the first frame interval.
-    first_offset = abs(edges[0] - (starts[-1] + 1)) / rate
-    if first_offset > min(MAX_FIRST_PULSE_LEAD_SECONDS, expected[0] / 2) + 1 / rate:
+    if not _pulses_follow_log(edges, logged, rate):
         return False
-    # Allow pulse jitter and one sample of quantization, well below a missed
-    # frame. Compare the actual iteration edges, including iteration 1.
-    tolerance = np.minimum(0.005, expected[:-1] / 4) + 1 / rate
-    if not np.all(np.abs(np.diff(edges) / rate - expected[:-1]) <= tolerance):
-        return False
-    next_edge = edges[-1] + round(expected[-1] * rate)
-    return iteration_line.size <= next_edge
+    # The file has to end where the next pulse was due, give or take a frame of jitter.
+    due = intervals[edges.size - 1] + np.median(intervals)
+    return iteration_line.size <= edges[-1] + round(due * rate)
 
 
 def pipeline_sync(trial_line, iteration_line, rate, behavior_time, mode=None):

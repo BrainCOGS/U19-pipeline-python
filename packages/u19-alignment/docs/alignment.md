@@ -104,7 +104,8 @@ caller that already aligned the TIFFs can pass the result in: `prepare_session(.
 `u19_alignment.ephys.pulses` decodes the trial and iteration pulses (NIDQ digital word, or OneBox analog XA1/XA2 thresholded at
 half the positive input range when there's no digital word) and assigns iteration rises to trials with a 6 ms lead window,
 moving a single first-iteration pulse up to 10 ms ahead when the log's counts say so. Regular sync also accepts a
-recording cut during the last trial when all earlier counts match, the last trial's pulses match the logged prefix,
+recording cut during the last trial when all earlier counts match, the last trial's pulses follow the logged prefix
+(compared by the median offset at both ends of the prefix, since single frames jitter by about 10 ms),
 and the file ends before the next expected pulse. The stored vectors stop with the recorded prefix. Other count
 mismatches in pulse mode are refused, including a short final trial when recording continues.
 `u19_alignment.ephys.clock.probe_sync` maps each probe's clock onto the behavior stream with a piecewise-linear fit to the

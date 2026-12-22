@@ -267,6 +267,54 @@ def test_last_trial_truncation_does_not_hide_a_pulse_mismatch(case):
     assert result.iteration_idx_vector.size == 0
 
 
+def _jittered_lines(rate=10593.2, n_trials=4, iterations=300, seed=0):
+    """Pulses timed like a real rig's: ~5 ms of jitter per frame, and a stalled frame logged one iteration late."""
+    rng = np.random.default_rng(seed)
+    behavior = np.empty(n_trials, dtype=object)
+    pulses, start = [], 2.0
+    for t in range(n_trials):
+        steps = np.full(iterations, 1 / 60)
+        steps[100] = 0.35
+        logged = np.concatenate(([0.0], np.cumsum(np.roll(steps, 1)[1:])))
+        shown = np.concatenate(([0.0], np.cumsum(steps[:-1])))
+        jitter = rng.uniform(-0.005, 0.005, iterations)
+        jitter[0] = 0.003
+        behavior[t] = logged
+        pulses.append(np.round((start + shown + jitter) * rate).astype(int))
+        start += shown[-1] + 1.5
+    size = pulses[-1][-1] + int(rate)
+    trial, iteration = np.zeros(size, dtype=int), np.zeros(size, dtype=int)
+    for edges in pulses:
+        first = edges[0] - round(0.003 * rate)
+        trial[first : first + int(0.005 * rate)] = 1
+        for edge in edges:
+            iteration[edge : edge + int(0.002 * rate)] = 1
+    return trial, iteration, rate, behavior, pulses
+
+
+@pytest.mark.parametrize("count", [1, 2, 5, 60, 102, 250])
+def test_a_cut_last_trial_is_accepted_with_real_frame_jitter(count):
+    trial, iteration, rate, behavior, pulses = _jittered_lines()
+    stop = pulses[-1][count - 1] + int(0.004 * rate)
+    result = ps.pipeline_sync(trial[:stop], iteration[:stop], rate, behavior)
+    assert (result.regular_sync_status, result.fixed_sync_status) == (1, 0)
+    assert [len(v) for v in result.iteration_idx_vector] == [300, 300, 300, count]
+
+
+@pytest.mark.parametrize("change", ["missing", "extra", "missing_first"])
+def test_a_cut_last_trial_with_a_wrong_pulse_is_refused_under_jitter(change):
+    trial, iteration, rate, behavior, pulses = _jittered_lines()
+    stop = pulses[-1][249] + int(0.004 * rate)
+    edge, width = pulses[-1][0 if change == "missing_first" else 40], int(0.002 * rate)
+    if change == "extra":
+        middle = (edge + pulses[-1][41]) // 2
+        iteration[middle : middle + width] = 1
+    else:
+        iteration[edge : edge + width] = 0
+    result = ps.pipeline_sync(trial[:stop], iteration[:stop], rate, behavior)
+    assert (result.regular_sync_status, result.fixed_sync_status) == (0, 0)
+
+
 def test_complete_pulse_session_keeps_all_iterations():
     trial, iteration, rate, behavior, pulses = _pulse_lines([3.0] * 6)
 
