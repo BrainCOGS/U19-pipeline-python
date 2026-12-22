@@ -29,6 +29,8 @@ dependencies = [
     "astropy>=6.0",
     "openpyxl",
     "requests>=2.34.2",
+    # Behavior <-> recording alignment (packages/u19-alignment).
+    "u19-alignment",
 ]
 requires-python = ">=3.12"
 
@@ -55,6 +57,12 @@ pipeline = [
     "six",
     "suite2p==1.1.0",  # settings mapping in element-calcium-imaging suite2p_settings.py is verified against 1.1.0
     "tifffile",
+]
+
+# The NWB converter. It aligns imaging to behavior from the TIFF headers' I2C
+# packets and verifies what it writes; the export handler only finds inputs.
+nwb = [
+    "tank-lab-to-nwb; python_version < '3.14'",
 ]
 
 [tool.setuptools]
@@ -91,6 +99,7 @@ testpaths = ["tests"]
 pythonpath = ["tests"]
 markers = [
     "db: needs a DataJoint database (dj_local_conf.json + reachable server); skipped when unavailable, see tests/dbskip.py",
+    "no_db: NWB tests that run without a DataJoint database",
 ]
 filterwarnings = [
     "error",
@@ -108,6 +117,15 @@ exclude-newer = "7 days"
 # `uv audit` is still behind a preview flag. Declaring it here lets CI and
 # local runs call `uv audit` without `--preview-features audit-command`.
 preview-features = ["audit-command"]
+# neuroconv needs the zarr 2 API at import (catalystneuro/neuroconv#2062), as
+# tank-lab-to-nwb's own constraint says; uv doesn't take a dependency's constraints.
+constraint-dependencies = ["zarr<3"]
+# tank-lab-to-nwb requires u19-alignment from git (a U19 commit), and uv refuses
+# two URLs for one package ("conflicting URLs"). The override makes every
+# requirement of it resolve to the workspace copy below. Side effect: an
+# overridden member's dev group isn't locked, so the package's CI adds pytest
+# itself (`uv run --with pytest`).
+override-dependencies = ["u19-alignment[tiff]"]
 
 [tool.uv.audit]
 # GHSA-3r7g-mq96-7hhc: PyTables unpickles HDF5 attributes on read, so opening an
@@ -115,3 +133,16 @@ preview-features = ["audit-command"]
 # 3.11.1). The pipeline reads .h5 files written by the lab's own rigs and DLC
 # runs. Once PyTables 3.12 is out, upgrade and set allow_pickle=False.
 ignore-until-fixed = ["GHSA-3r7g-mq96-7hhc"]
+
+[tool.uv.workspace]
+members = ["packages/u19-alignment"]
+
+[tool.uv.sources]
+u19-alignment = { workspace = true }
+# Pinned to a commit. Bump it when the converter changes; the export calls
+# tank_lab_to_nwb.imaging.convert.convert_session and .suite2p.convert_suite2p.
+# ba8424e: tabedzki/refactor/use-u19-alignment (tank-lab-to-nwb#18 after review), the converter's imaging on u19_alignment.
+tank-lab-to-nwb = { git = "https://github.com/BrainCOGS/tank-lab-to-nwb", rev = "ba8424ecf90bbe4ce36d10f34468aa2aed5da3b9" }
+# tank-lab-to-nwb installs this from its tag until it's on PyPI, and uv doesn't
+# take a dependency's sources, so it's repeated here.
+ndx-tank-metadata = { git = "https://github.com/BrainCOGS/ndx-tank-metadata", tag = "v0.5.0" }
