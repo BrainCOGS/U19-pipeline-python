@@ -45,6 +45,18 @@ def _job_output(job: dict) -> Path:
     return job_output(job, queue_schema=nwb_production.schema.database)
 
 
+def short_message(error: Exception) -> str:
+    """The error in at most the 512 characters that the status log and page hold.
+
+    The converter names the file first and the remedy last, so a long message loses
+    its middle, and paths are written from the Data folder.
+    """
+    message = str(error).replace(f"{DATA_ROOT}/", "")
+    if len(message) <= 512:
+        return message
+    return f"{message[:180]} ... {message[-327:]}"
+
+
 def _literal(raw: str):
     # str() of numpy numbers, as the first job page stored them, is "np.int64(5)".
     return ast.literal_eval(re.sub(r"np\.\w+\(([^()]*)\)", r"\1", raw))
@@ -391,7 +403,7 @@ class NwbExportHandler:
                 traceback.print_exc()
 
                 error_info = {
-                    "error_message": str(e)[:255],
+                    "error_message": short_message(e),
                     "error_exception": traceback.format_exc()[:4095],
                 }
                 NwbExportHandler.update_status_pipeline(
@@ -492,7 +504,7 @@ class NwbExportHandler:
             return True, error_info
 
         except Exception as e:
-            error_info["error_message"] = str(e)[:255]
+            error_info["error_message"] = short_message(e)
             error_info["error_exception"] = traceback.format_exc()[:4095]
             print(f"Data validation failed for job {job['nwb_job_id']}: {e}")
             return False, error_info
@@ -579,7 +591,7 @@ class NwbExportHandler:
             return True, error_info
 
         except Exception as e:
-            error_info["error_message"] = str(e)[:255]
+            error_info["error_message"] = short_message(e)
             error_info["error_exception"] = traceback.format_exc()[:4095]
             print(f"NWB conversion failed for job {job['nwb_job_id']}: {e}")
             return False, error_info
@@ -735,7 +747,7 @@ class NwbExportHandler:
             return True, error_info
 
         except Exception as e:
-            error_info["error_message"] = str(e)[:255]
+            error_info["error_message"] = short_message(e)
             error_info["error_exception"] = traceback.format_exc()[:4095]
             print(f"NWB validation failed for job {job['nwb_job_id']}: {e}")
             return False, error_info
@@ -821,7 +833,7 @@ class NwbExportHandler:
             return True, error_info
 
         except Exception as e:
-            error_info["error_message"] = str(e)[:255]
+            error_info["error_message"] = short_message(e)
             error_info["error_exception"] = traceback.format_exc()[:4095]
             print(f"DANDI upload failed for job {job['nwb_job_id']}: {e}")
             if isinstance(e, ChangedFileError):
