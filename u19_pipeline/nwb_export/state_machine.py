@@ -7,7 +7,8 @@ Encodes the valid state transitions from data-model.md:
     DATA_VALIDATION → PROCESSING | FAILED
     PROCESSING      → VALIDATION | FAILED
     VALIDATION      → UPLOAD    | FAILED   (review; the owner requests the upload)
-    UPLOAD          → UPLOADED  | FAILED
+    VALIDATION      → PROCESSING           (no hash recorded; check the file again)
+    UPLOAD          → UPLOADED  | PROCESSING | VALIDATION | FAILED
     UPLOADED        → COMPLETED
 
 Terminal states (no outgoing transitions):
@@ -37,10 +38,16 @@ ALLOWED_TRANSITIONS: dict[_Status, set[_Status]] = {
     _Status.QUEUED: {_Status.DATA_VALIDATION},
     _Status.DATA_VALIDATION: {_Status.PROCESSING, _Status.FAILED},
     _Status.PROCESSING: {_Status.VALIDATION, _Status.FAILED},
-    # VALIDATION is the review state; only the owner's upload request leaves it.
-    _Status.VALIDATION: {_Status.UPLOAD, _Status.FAILED},
+    # VALIDATION is the review state; the owner's upload request leaves it. A file
+    # whose hash was never recorded goes back to the file check.
+    _Status.VALIDATION: {_Status.UPLOAD, _Status.PROCESSING, _Status.FAILED},
     # Back to review when no upload to a known DANDI server was asked for or done.
-    _Status.UPLOAD: {_Status.UPLOADED, _Status.VALIDATION, _Status.FAILED},
+    _Status.UPLOAD: {
+        _Status.UPLOADED,
+        _Status.PROCESSING,
+        _Status.VALIDATION,
+        _Status.FAILED,
+    },
     _Status.UPLOADED: {_Status.COMPLETED, _Status.VALIDATION},
     # Terminal for the worker; the owner can still upload to the other DANDI server.
     _Status.COMPLETED: {_Status.UPLOAD},

@@ -16,8 +16,6 @@ import logging
 import sys
 import time
 
-from u19_pipeline.nwb_export_enums import NwbExportStatusEnum
-
 logger = logging.getLogger(__name__)
 
 
@@ -27,11 +25,16 @@ class NwbExportCronjob:
     def __init__(self):
         """Initialize cronjob with monitoring state."""
         from u19_pipeline.automatic_job.nwb_export_handler import NwbExportHandler
-        from u19_pipeline.nwb_production import NwbExportJob, active_jobs
+        from u19_pipeline.nwb_production import (
+            NwbExportJob,
+            active_jobs,
+            worker_jobs,
+        )
 
         self.export_handler = NwbExportHandler
         self.job_table = NwbExportJob
         self.active_jobs = active_jobs
+        self.worker_jobs = worker_jobs
         self.start_time = time.time()
         self.jobs_processed = 0
         self.jobs_failed = 0
@@ -90,8 +93,9 @@ class NwbExportCronjob:
 
     def waiting_jobs(self) -> dict[int, int]:
         """Status of each job the worker still has to move, by job ID."""
-        jobs = self.active_jobs() - {"status_id": int(NwbExportStatusEnum.VALIDATION)}
-        return dict(zip(*jobs.fetch("nwb_job_id", "status_id"), strict=True))
+        return dict(
+            zip(*self.worker_jobs().fetch("nwb_job_id", "status_id"), strict=True)
+        )
 
     def run_until_idle(self) -> None:
         """Run queue passes until no job is waiting or a pass moves none.

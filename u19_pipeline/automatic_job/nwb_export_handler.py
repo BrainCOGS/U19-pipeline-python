@@ -13,6 +13,7 @@ import time
 import traceback
 from collections.abc import Callable
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 
 import u19_pipeline.automatic_job.params_config as config
@@ -20,6 +21,7 @@ import u19_pipeline.utils.slack_utils as slack_utils
 from u19_pipeline import acquisition, nwb_production
 from u19_pipeline.nwb_export.conversion import with_imaging_modality
 from u19_pipeline.nwb_export.dandi.instance import SERVERS
+from u19_pipeline.nwb_export.dandi.upload_client import sha256_of
 from u19_pipeline.nwb_export.old_jobs import EXPLICIT_INPUTS, lab_path, request_for_job
 from u19_pipeline.nwb_export.reservation import reserve_queue_pass
 from u19_pipeline.nwb_export.source_request import (
@@ -123,10 +125,24 @@ def _adopt_old_job(job: dict) -> None:
 
 
 def _find_old_output(job: dict) -> Path:
-    """The file of a session-based job, whose path may be of the website's mount."""
+    """The file of a session-based job, whose path may be of the website's mount.
+
+    The first job page let that path be anything, so it must lead into the Data folders.
+    """
     path = Path(job["output_filepath"])
-    if not path.exists() and lab_path(str(path)).exists():
+    if not path.exists():
         path = lab_path(str(path))
+    roots = [DATA_ROOT]
+    if other := os.environ.get("NWB_EXPORT_DATA_ROOT"):
+        roots.append(Path(other))
+    target = path.resolve()
+    if target.suffix != ".nwb" or not any(
+        target.is_relative_to(root.resolve()) for root in roots
+    ):
+        raise ValueError(
+            f"The output of this job is not an .nwb file inside the Data folders: {path}"
+        )
+    if path.exists() and str(path) != job["output_filepath"]:
         nwb_production.NwbExportJob().update1(
             {"nwb_job_id": job["nwb_job_id"], "output_filepath": str(path)}
         )
@@ -149,6 +165,12 @@ def _requested_uploads(job: dict) -> list[dict]:
         for row in _dandi_uploads(job)
         if row["upload_status"] == 0 and row["dandi_instance"] in SERVERS
     ]
+
+
+def _withdraw_uploads(job: dict) -> None:
+    for row in _requested_uploads(job):
+        key = {field: row[field] for field in ("nwb_job_id", "dandi_instance")}
+        (nwb_production.NwbExportJobDandi & key).delete_quick()
 
 
 def _uploaded(job: dict) -> bool:
@@ -242,15 +264,15 @@ class NwbExportHandler:
     def _process_active_jobs():
         completed = int(NwbExportStatusEnum.COMPLETED)
         failed = int(NwbExportStatusEnum.FAILED)
-        # Validated jobs wait for their owner to review the file and request
-        # an upload; the website moves them to UPLOAD.
-        review = {"status_id": int(NwbExportStatusEnum.VALIDATION)}
-        active_jobs = (nwb_production.active_jobs() - review).fetch(as_dict=True)
+        # Checked files wait for their owner to review them and request an
+        # upload; the website moves their jobs to UPLOAD.
+        active_jobs = nwb_production.worker_jobs().fetch(as_dict=True)
 
         print(f"Processing {len(active_jobs)} active NWB export jobs...")
 
         for job in active_jobs:
             current_status = job["status_id"]
+            also = None
 
             try:
                 # Dispatch to the appropriate handler based on current status,
@@ -293,6 +315,22 @@ class NwbExportHandler:
                         "No finished upload is recorded for this job."
                     )
 
+                elif (
+                    current_status
+                    in (
+                        int(NwbExportStatusEnum.VALIDATION),
+                        int(NwbExportStatusEnum.UPLOAD),
+                    )
+                    and not job["nwb_file_hash"]
+                ):
+                    next_status = int(NwbExportStatusEnum.PROCESSING)
+                    error_info = {
+                        "error_message": "It is not recorded which file was checked, "
+                        "so the file is checked again before it can be uploaded."
+                    }
+                    # The owner asks again once they have seen the new report.
+                    also = partial(_withdraw_uploads, job)
+
                 elif current_status == int(NwbExportStatusEnum.UPLOAD):
                     success, error_info = NwbExportHandler.process_upload(job)
                     # A finished upload already stored its status.
@@ -316,6 +354,7 @@ class NwbExportHandler:
                         current_status,
                         next_status,
                         error_info,
+                        also=also,
                     )
 
                     if next_status == completed:
@@ -519,7 +558,7 @@ class NwbExportHandler:
 
             virmen_file, kilosort_dir = resolve_input_paths(job, export_params)
 
-            output_path = Path(job["output_filepath"])
+            output_path = _find_old_output(job)
             output_path.parent.mkdir(parents=True, exist_ok=True)
 
             size_gb = run_conversion_to_file(
@@ -551,7 +590,8 @@ class NwbExportHandler:
 
         Runs an HDF5 integrity check and, if nwbinspector is importable, the NWB
         Inspector. Inserts a single NwbExportValidation row (idempotent on retry)
-        and updates actual_file_size_gb.
+        and updates actual_file_size_gb. A file that passes has its SHA256 recorded,
+        so the upload can tell that it is still the same file.
 
         Args:
             job: Job record dictionary
@@ -570,6 +610,8 @@ class NwbExportHandler:
                 raise FileNotFoundError(f"NWB file not found: {output_path}")
 
             file_size_gb = output_path.stat().st_size / (1024**3)
+            # Taken before the checks, so a change during them is also found.
+            file_hash = sha256_of(output_path)
 
             # ── HDF5 integrity: open and read top-level keys ──────────────────
             hdf5_ok = False
@@ -673,7 +715,11 @@ class NwbExportHandler:
                 validation_record, replace=True
             )
             nwb_production.NwbExportJob().update1(
-                {**job_pk, "actual_file_size_gb": file_size_gb}
+                {
+                    **job_pk,
+                    "actual_file_size_gb": file_size_gb,
+                    "nwb_file_hash": file_hash if validation_passed else None,
+                }
             )
 
             if not validation_passed:
@@ -710,6 +756,11 @@ class NwbExportHandler:
         Returns:
             Tuple of (success, error_info)
         """
+        from u19_pipeline.nwb_export.dandi.upload_client import (
+            ChangedFileError,
+            DandiUploadClient,
+        )
+
         error_info = {"error_message": None, "error_exception": None}
         upload_pk = None
         try:
@@ -719,6 +770,8 @@ class NwbExportHandler:
                     f"This job has {len(requested)} requested uploads to a known DANDI "
                     "server, not one."
                 )
+            if not job["nwb_file_hash"]:
+                raise RuntimeError("This file has not been checked yet.")
             [request] = requested
             server = SERVERS[request["dandi_instance"]]
             dandiset_id = request["dandiset_id"]
@@ -738,14 +791,12 @@ class NwbExportHandler:
                 else _find_old_output(job)
             )
 
-            from u19_pipeline.nwb_export.dandi.upload_client import DandiUploadClient
-
             print(
                 f"Uploading job {job['nwb_job_id']} to {server.name} dandiset {dandiset_id}..."
             )
             DandiUploadClient(
                 api_key=api_key, dandiset_id=dandiset_id, sandbox=server.sandbox
-            ).upload(output_path)
+            ).upload(output_path, sha256=job["nwb_file_hash"])
 
             # The neuroconv upload returns organised file paths, not a DANDI
             # asset id, so dandi_asset_id stays NULL.
@@ -769,6 +820,11 @@ class NwbExportHandler:
             error_info["error_message"] = str(e)[:255]
             error_info["error_exception"] = traceback.format_exc()[:4095]
             print(f"DANDI upload failed for job {job['nwb_job_id']}: {e}")
+            if isinstance(e, ChangedFileError):
+                # A rerun then checks the file before anyone can upload it.
+                nwb_production.NwbExportJob().update1(
+                    {"nwb_job_id": job["nwb_job_id"], "nwb_file_hash": None}
+                )
             if upload_pk is not None:
                 nwb_production.NwbExportJobDandi().update1(
                     {**upload_pk, "upload_error_message": str(e)[:512]}

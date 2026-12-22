@@ -23,6 +23,7 @@ Usage::
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import tempfile
@@ -33,6 +34,15 @@ def _upload_with_neuroconv(**kwargs) -> list[str]:
     from neuroconv.tools.data_transfers import automatic_dandi_upload  # type: ignore[ty:import-not-found]  # Installed with the NWB extra.
 
     return automatic_dandi_upload(**kwargs)
+
+
+class ChangedFileError(RuntimeError):
+    """The file is not the one that was checked and reviewed."""
+
+
+def sha256_of(path: Path) -> str:
+    with path.open("rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
 
 
 class DandiUploadClient:
@@ -70,7 +80,7 @@ class DandiUploadClient:
     # Public API
     # ------------------------------------------------------------------
 
-    def upload(self, local_path: str | Path) -> list[str]:
+    def upload(self, local_path: str | Path, *, sha256: str) -> list[str]:
         """Upload a local NWB file to DANDI and return the organized file paths.
 
         Neuroconv's ``automatic_dandi_upload`` organises NWB files into the
@@ -79,25 +89,36 @@ class DandiUploadClient:
 
         Args:
             local_path: Path to the local ``.nwb`` file to upload.
+            sha256: Hash of the reviewed file. The copy that is sent must match it.
 
         Returns:
             List of organised NWB file path strings (post-DANDI rename).
 
         Raises:
             FileNotFoundError: If *local_path* does not exist.
+            ChangedFileError:  If the file is not the one that was reviewed.
             RuntimeError:      If the neuroconv / DANDI upload fails.
         """
         path = Path(local_path)
         if not path.exists():
             raise FileNotFoundError(f"NWB file not found: {path}")
 
-        return self._do_upload(path)
+        return self._do_upload(path, sha256)
 
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
 
-    def _do_upload(self, path: Path) -> list[str]:
+    def _send(self, staged: Path) -> list[str]:
+        """Upload the only file of a staging folder; list its organised paths."""
+        return _upload_with_neuroconv(
+            dandiset_id=self._dandiset_id,
+            nwb_folder_path=staged.parent,
+            sandbox=self._sandbox,
+            cleanup=False,  # _do_upload removes the folder
+        )
+
+    def _do_upload(self, path: Path, sha256: str) -> list[str]:
         """Copy *path* into a temp staging dir and call automatic_dandi_upload."""
         env_var = (
             self.SANDBOX_API_KEY_ENV_VAR if self._sandbox else self.API_KEY_ENV_VAR
@@ -111,15 +132,13 @@ class DandiUploadClient:
 
             # neuroconv expects a *directory*; copy the single file into one.
             staging_dir = Path(tempfile.mkdtemp())
-            shutil.copy2(path, staging_dir / path.name)
-
-            result = _upload_with_neuroconv(
-                dandiset_id=self._dandiset_id,
-                nwb_folder_path=staging_dir,
-                sandbox=self._sandbox,
-                cleanup=False,  # we clean up staging_dir ourselves below
-            )
-            return result  # list[str] of organised NWB paths
+            staged = staging_dir / path.name
+            shutil.copy2(path, staged)
+            if sha256_of(staged) != sha256:
+                raise ChangedFileError(
+                    f"{path} changed since review. Rerun the job to check it again."
+                )
+            return self._send(staged)
         except RuntimeError:
             raise
         except Exception as exc:

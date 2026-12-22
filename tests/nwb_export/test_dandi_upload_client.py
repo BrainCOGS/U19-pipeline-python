@@ -4,6 +4,7 @@ Tests for DandiUploadClient (T064 / US7).
 These tests stub the NeuroConv upload and use temporary NWB files.
 """
 
+import hashlib
 import os
 import tempfile
 from pathlib import Path
@@ -13,6 +14,7 @@ import pytest
 
 from u19_pipeline.nwb_export.dandi.upload_client import DandiUploadClient
 
+EMPTY = hashlib.sha256(b"").hexdigest()
 pytestmark = pytest.mark.no_db
 
 
@@ -70,7 +72,7 @@ class TestUploadFileNotFound:
     def test_raises_file_not_found_for_missing_path(self):
         client = DandiUploadClient(api_key="k", dandiset_id="000123")
         with pytest.raises(FileNotFoundError, match="NWB file not found"):
-            client.upload("/does/not/exist.nwb")
+            client.upload("/does/not/exist.nwb", sha256=EMPTY)
 
 
 # ---------------------------------------------------------------------------
@@ -88,7 +90,7 @@ class TestUploadHappyPath:
             return_value=organised,
         ) as mock_upload:
             client = DandiUploadClient(api_key="secret", dandiset_id="000123")
-            result = client.upload(nwb_file)
+            result = client.upload(nwb_file, sha256=EMPTY)
 
         assert result == organised
         mock_upload.assert_called_once()
@@ -101,7 +103,7 @@ class TestUploadHappyPath:
             return_value=[],
         ) as mock_upload:
             client = DandiUploadClient(api_key="key", dandiset_id="000456")
-            client.upload(nwb_file)
+            client.upload(nwb_file, sha256=EMPTY)
 
         call_kwargs = mock_upload.call_args.kwargs
         assert call_kwargs["dandiset_id"] == "000456"
@@ -116,7 +118,7 @@ class TestUploadHappyPath:
             client = DandiUploadClient(
                 api_key="key", dandiset_id="000123", sandbox=True
             )
-            client.upload(nwb_file)
+            client.upload(nwb_file, sha256=EMPTY)
 
         call_kwargs = mock_upload.call_args.kwargs
         assert call_kwargs["sandbox"] is True
@@ -135,7 +137,7 @@ class TestUploadHappyPath:
             side_effect=_capture,
         ):
             client = DandiUploadClient(api_key="my-secret-key", dandiset_id="000123")
-            client.upload(nwb_file)
+            client.upload(nwb_file, sha256=EMPTY)
 
         assert captured_env.get("DANDI_API_KEY") == "my-secret-key"
 
@@ -154,7 +156,7 @@ class TestUploadHappyPath:
             client = DandiUploadClient(
                 api_key="sandbox-key", dandiset_id="000123", sandbox=True
             )
-            client.upload(nwb_file)
+            client.upload(nwb_file, sha256=EMPTY)
 
         assert captured_env.get("DANDI_SANDBOX_API_KEY") == "sandbox-key"
 
@@ -168,7 +170,7 @@ class TestUploadHappyPath:
             return_value=[],
         ):
             client = DandiUploadClient(api_key="temp-key", dandiset_id="000123")
-            client.upload(nwb_file)
+            client.upload(nwb_file, sha256=EMPTY)
 
         assert "DANDI_API_KEY" not in os.environ
 
@@ -182,7 +184,7 @@ class TestUploadHappyPath:
             return_value=[],
         ):
             client = DandiUploadClient(api_key="temp-key", dandiset_id="000123")
-            client.upload(nwb_file)
+            client.upload(nwb_file, sha256=EMPTY)
 
         assert os.environ["DANDI_API_KEY"] == "original-value"
         del os.environ["DANDI_API_KEY"]
@@ -203,7 +205,7 @@ class TestUploadErrors:
         ):
             client = DandiUploadClient(api_key="key", dandiset_id="000123")
             with pytest.raises(RuntimeError, match="DANDI upload failed"):
-                client.upload(nwb_file)
+                client.upload(nwb_file, sha256=EMPTY)
 
     def test_env_var_restored_even_on_error(self, tmp_path):
         nwb_file = _make_nwb_file(tmp_path)
@@ -215,7 +217,7 @@ class TestUploadErrors:
         ):
             client = DandiUploadClient(api_key="ephemeral", dandiset_id="000123")
             with pytest.raises(RuntimeError):
-                client.upload(nwb_file)
+                client.upload(nwb_file, sha256=EMPTY)
 
         assert "DANDI_API_KEY" not in os.environ
 
@@ -225,4 +227,4 @@ class TestUploadErrors:
         with patch.dict("sys.modules", {"neuroconv.tools.data_transfers": None}):
             client = DandiUploadClient(api_key="key", dandiset_id="000123")
             with pytest.raises(RuntimeError, match="neuroconv"):
-                client.upload(nwb_file)
+                client.upload(nwb_file, sha256=EMPTY)

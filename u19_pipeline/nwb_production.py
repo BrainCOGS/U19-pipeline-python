@@ -376,6 +376,17 @@ def active_jobs():
     return NwbExportJob & (NwbExportStatus & {"is_terminal": False}).proj()
 
 
+def worker_jobs():
+    """Active jobs without the reviewed files that wait for their owner.
+
+    A file in review without a hash was checked by an older worker, and is checked again.
+    """
+    return active_jobs() - (
+        f"status_id = {int(NwbExportStatusEnum.VALIDATION)} "
+        "AND nwb_file_hash IS NOT NULL"
+    )
+
+
 def get_job_status(job_key: dict[str, Any]) -> tuple[NwbExportStatusEnum, str]:
     """
     Get current status of a job.

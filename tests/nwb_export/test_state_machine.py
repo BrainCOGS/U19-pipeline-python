@@ -91,6 +91,11 @@ class TestAllowedTransitions:
         assert self.is_valid(self.S.UPLOAD, self.S.VALIDATION)
         assert self.is_valid(self.S.UPLOADED, self.S.VALIDATION)
 
+    def test_a_file_without_a_hash_is_checked_again(self):
+        """Issue #291."""
+        assert self.is_valid(self.S.VALIDATION, self.S.PROCESSING)
+        assert self.is_valid(self.S.UPLOAD, self.S.PROCESSING)
+
     def test_completed_to_upload(self):
         """A file on one DANDI server can still go to the other."""
         assert self.is_valid(self.S.COMPLETED, self.S.UPLOAD)

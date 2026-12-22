@@ -17,6 +17,7 @@ Tests cover:
 - Status transitions and error handling
 """
 
+import hashlib
 from datetime import datetime
 from unittest.mock import MagicMock, patch
 
@@ -28,6 +29,7 @@ from u19_pipeline.nwb_export.dandi.instance import server_for
 from u19_pipeline.nwb_export_enums import NwbExportStatusEnum
 
 USER = "nwb_db_test"
+HASH = "0" * 64
 
 
 def add_job(nwb, name="export", **fields):
@@ -278,7 +280,9 @@ class TestNwbExportHandler:
         ok = (True, {"error_message": None, "error_exception": None})
         for step in ("process_data_validation", "process_nwb_conversion"):
             monkeypatch.setattr(handler, step, lambda job: ok)
-        jobs = [add_job(nwb, f"job_{i}", status_id=i) for i in (0, 1, 3)]
+        jobs = [
+            add_job(nwb, f"job_{i}", status_id=i, nwb_file_hash=HASH) for i in (0, 1, 3)
+        ]
         handler.pipeline_handler_main()
         assert [int(nwb.get_job_status(job)[0]) for job in jobs] == [1, 2, 3]
 
@@ -320,7 +324,7 @@ class TestNwbExportHandler:
         """No job uploads because of a dandiset saved without a server (#289)."""
         upload = MagicMock()
         monkeypatch.setattr(handler, "process_upload", upload)
-        job = add_job(nwb, status_id=status)
+        job = add_job(nwb, status_id=status, nwb_file_hash=HASH)
         for server, done in uploads:
             row = {"dandi_instance": server, "upload_status": done}
             nwb.NwbExportJobDandi.insert1({**job, **row, "dandiset_id": "000111"})
@@ -351,11 +355,13 @@ class TestNwbExportHandler:
         self, nwb, handler, monkeypatch
     ):
         """Issue #292: dying between the two writes must keep neither."""
+        from u19_pipeline.automatic_job import nwb_export_handler
         from u19_pipeline.nwb_export.dandi import upload_client
 
         monkeypatch.setattr(upload_client, "DandiUploadClient", MagicMock())
         monkeypatch.setattr(nwb, "get_dandi_api_key", lambda _user, _server: "key")
-        job = add_job(nwb, status_id=4, output_filepath=__file__)
+        monkeypatch.setattr(nwb_export_handler, "_find_old_output", lambda _: __file__)
+        job = add_job(nwb, status_id=4, nwb_file_hash=HASH)
         row = {"dandi_instance": "sandbox", "dandiset_id": "000111"}
         nwb.NwbExportJobDandi.insert1({**job, **row, "upload_status": 0})
         with (
@@ -369,6 +375,38 @@ class TestNwbExportHandler:
         handler.pipeline_handler_main()
         assert uploads.fetch1("upload_status") == 1
         assert nwb.get_job_status(job)[0] == NwbExportStatusEnum.UPLOADED
+
+    @pytest.mark.parametrize("status", [3, 4])
+    def test_a_file_without_a_hash_is_checked_first(
+        self, nwb, handler, monkeypatch, status
+    ):
+        """Issue #291: what an older worker checked cannot be told apart later."""
+        from u19_pipeline.automatic_job.cronjob_nwb_export_enhanced import (
+            NwbExportCronjob,
+        )
+
+        upload = MagicMock()
+
+        def check(job):
+            key = {"nwb_job_id": job["nwb_job_id"]}
+            nwb.NwbExportJob.update1({**key, "nwb_file_hash": HASH})
+            return True, {"error_message": None, "error_exception": None}
+
+        monkeypatch.setattr(handler, "process_upload", upload)
+        monkeypatch.setattr(handler, "process_validation", check)
+        job = add_job(nwb, status_id=status)
+        row = {"dandiset_id": "000111"}
+        rows = [("sandbox", 0), ("production", 1), ("unknown", 0)]
+        for server, done in rows:
+            state = {"dandi_instance": server, "upload_status": done}
+            nwb.NwbExportJobDandi.insert1({**job, **row, **state})
+        NwbExportCronjob().run_until_idle()
+        upload.assert_not_called()
+        history = nwb.get_job_history(job)
+        assert [entry["status_new"] for entry in history] == [2, 3]
+        assert "checked again" in history[0]["error_message"]
+        left = (nwb.NwbExportJobDandi & job).fetch("dandi_instance")
+        assert sorted(left) == ["production", "unknown"]
 
     def test_an_old_job_gets_a_source_request(self, nwb, handler, monkeypatch):
         """The request is saved, so a rerun and the jobs page see the same inputs."""
@@ -431,7 +469,7 @@ class TestNwbExportHandler:
         ok = (True, {"error_message": None, "error_exception": None})
         for step in ("data_validation", "nwb_conversion", "validation"):
             monkeypatch.setattr(handler, f"process_{step}", lambda job: ok)
-        job = add_job(nwb)
+        job = add_job(nwb, nwb_file_hash=HASH)
         NwbExportCronjob().run_until_idle()
         assert nwb.get_job_status(job)[0] == NwbExportStatusEnum.VALIDATION
 
@@ -464,8 +502,11 @@ def test_a_crashed_inspector_is_not_recorded_as_passed(nwb, tmp_path, monkeypatc
         raise RuntimeError("inspector broke")
 
     monkeypatch.setattr(nwbinspector, "inspect_nwbfile", crash)
+    monkeypatch.setenv("NWB_EXPORT_DATA_ROOT", str(tmp_path))
     key = add_job(nwb, output_filepath=str(path))
     NwbExportHandler.process_validation((nwb.NwbExportJob & key).fetch1())
+    saved = (nwb.NwbExportJob & key).fetch1("nwb_file_hash")
+    assert saved == hashlib.sha256(path.read_bytes()).hexdigest()
     report = (nwb.NwbExportValidation & key).fetch1()
     assert report["nwb_inspector_passed"] == 0
     assert "inspector broke" in report["validation_report_json"]

@@ -205,6 +205,10 @@ def run(
         if not ok:
             raise RuntimeError(f"Behavior data missing: {msg}")
         log.info("  ✓ behavior data found")
+        # Refuse an output outside the Data folders before the long conversion.
+        from u19_pipeline.automatic_job.nwb_export_handler import _find_old_output
+
+        output_path = str(_find_old_output(job))
     except Exception as exc:
         _fail(nwb_production, job_key, exc, dry_run)
         sys.exit(1)
@@ -229,7 +233,6 @@ def run(
         )
         sys.exit(1)
 
-    output_path = job["output_filepath"]
     try:
         size_gb = _run_conversion_to_file(
             job=job,
