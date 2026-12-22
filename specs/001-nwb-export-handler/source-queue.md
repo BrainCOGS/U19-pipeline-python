@@ -9,6 +9,9 @@ exports. The GUI shows the signed-in user's recent jobs, output paths and errors
 
 ## Queue setup
 
+The full checklist, with the flags and how to roll back, is
+[docs/nwb_rollout.md](../../docs/nwb_rollout.md).
+
 1. Stop existing NWB workers before changing an existing schema. With DataJoint
    configured for the intended database, preview the in-place upgrade.
 
@@ -25,8 +28,11 @@ exports. The GUI shows the signed-in user's recent jobs, output paths and errors
    which `Table.alter()` cannot change. For a fresh schema, import
    `u19_pipeline.nwb_production` to create the tables.
 
-2. Start the updated worker with `uv run --python 3.13 --extra nwb python -m
-   u19_pipeline.automatic_job.cronjob_nwb_export_enhanced`. It must be able to
+2. Start the updated worker. On u19proc, cron runs
+   `u19_pipeline/automatic_job/call_cronjob_nwb_export.sh`, which works through the
+   queue and exits (`cronjob_nwb_export_enhanced --until-idle`). By hand, `uv run
+   --python 3.13 --extra nwb python -m
+   u19_pipeline.automatic_job.cronjob_nwb_export_enhanced` polls until stopped. It must be able to
    read `/mnt/cup/braininit/Data` and write its `Processed/NWB` subdirectory.
    The worker uses the schema's DataJoint jobs table to reserve one queue pass
    at a time. If a worker is killed without releasing its reservation, the
@@ -52,7 +58,11 @@ paths rather than searching for another recording.
 The behavior log is required for these Towers conversions. Imaging uses the
 selected ScanImage TIFF or the TIFFs at the top level of the folder, preferring
 `originalStacks` when present. Electrophysiology uses the selected SpikeGLX run
-with synchronized raw AP and available LF data. The worker checks input size
+with synchronized raw AP and available LF data. Its `recording` can also hold
+`behavior_lines` (`{"source": "analog", "channels": [trial, iteration]}`) when
+ViRMEn's pulses are on analog (XA) inputs of the sync file, and `laser_channel`,
+the XA input with the laser command, which adds the `laser_pulses` intervals. The
+page asks for both; the converter can't detect either. The worker checks input size
 against available space and publishes the file after the converter completes.
 Existing queue clients can continue submitting session-based jobs. The source
 picker schedules local NWB outputs.
@@ -86,3 +96,14 @@ ownership, and lab storage permissions should reflect who may export that work.
 The worker checks alignment and rechecks paths when it runs, so missing or
 incompatible inputs result in a failed job. It does not make immutable copies
 of the source data.
+
+## What the website path leaves out
+
+The converter can do more than the queue asks of it:
+
+| Not exported | Why, and what it needs |
+|---|---|
+| Sorted units | Someone has to choose which sorting is final for each probe. Then the request can carry one sorter folder per probe, and the worker can call the converter's `convert_to_file`. |
+| Recordings that stop during the last trial | The converter refuses a trial whose iterations have no time. It needs a rule for cropping that trial, and the file must say it was cropped. |
+| GLM-HMM states, laser TTL checks, photostimulation | These read analysis files that each lab member keeps in their own format. Convert these sessions with the converter's command line. |
+| Suite2p output | The queue exports raw TIFFs. Suite2p needs a choice of run, as sorted units do. |

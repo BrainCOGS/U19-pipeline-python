@@ -330,6 +330,19 @@ class TestNwbExportHandler:
         assert nwb.get_job_status(job)[0] == NwbExportStatusEnum.FAILED
         assert not nwb.schema.jobs & {"table_name": table}
 
+    def test_until_idle_leaves_jobs_in_review(self, nwb, handler, monkeypatch):
+        """The cron run takes a job through every worker stage, then stops."""
+        from u19_pipeline.automatic_job.cronjob_nwb_export_enhanced import (
+            NwbExportCronjob,
+        )
+
+        ok = (True, {"error_message": None, "error_exception": None})
+        for step in ("data_validation", "nwb_conversion", "validation"):
+            monkeypatch.setattr(handler, f"process_{step}", lambda job: ok)
+        job = add_job(nwb)
+        NwbExportCronjob().run_until_idle()
+        assert nwb.get_job_status(job)[0] == NwbExportStatusEnum.VALIDATION
+
     def test_data_validation_returns_tuple(self, handler):
         """A session without data is reported, not raised."""
         job = {

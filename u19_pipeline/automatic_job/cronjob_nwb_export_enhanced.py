@@ -1,8 +1,8 @@
 """
 Enhanced Cronjob for NWB export processing.
 
-This script runs continuously and processes NWB export jobs through the pipeline.
-It should be run as a background service or cron job.
+``call_cronjob_nwb_export.sh`` runs it from cron with ``--until-idle``: it works
+through the queue, then exits. Without that option it polls the queue forever.
 
 Updates from original:
 - Uses NwbExportStatusEnum instead of magic numbers
@@ -11,9 +11,12 @@ Updates from original:
 - Supports DANDI upload workflow
 """
 
+import argparse
 import logging
 import sys
 import time
+
+from u19_pipeline.nwb_export_enums import NwbExportStatusEnum
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +88,25 @@ class NwbExportCronjob:
             logger.exception("Error in processing loop")
             time.sleep(5)  # Back off on error
 
+    def waiting_jobs(self) -> dict[int, int]:
+        """Status of each job the worker still has to move, by job ID."""
+        jobs = self.active_jobs() - {"status_id": int(NwbExportStatusEnum.VALIDATION)}
+        return dict(zip(*jobs.fetch("nwb_job_id", "status_id")))
+
+    def run_until_idle(self) -> None:
+        """Run queue passes until no job is waiting or a pass moves none.
+
+        A pass that moves nothing means another worker holds the queue. Errors
+        are raised, so the cron wrapper reports them.
+        """
+        waiting = self.waiting_jobs()
+        while waiting:
+            self.export_handler.pipeline_handler_main()
+            before, waiting = waiting, self.waiting_jobs()
+            if waiting == before:
+                logger.info("Queue pass moved no job; leaving %d waiting", len(waiting))
+                return
+
     def run_forever(self) -> None:
         """Main cronjob loop - runs forever."""
         logger.info("=" * 80)
@@ -114,15 +136,22 @@ class NwbExportCronjob:
                 time.sleep(10)
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     """Entry point for cronjob."""
+    parser = argparse.ArgumentParser(description="Process the NWB export queue.")
+    parser.add_argument(
+        "--until-idle",
+        action="store_true",
+        help="Exit once no job is waiting, instead of polling forever.",
+    )
+    arguments = parser.parse_args(argv)
+    handlers: list[logging.Handler] = [logging.StreamHandler(sys.stdout)]
+    if not arguments.until_idle:  # cron keeps its own log
+        handlers.append(logging.FileHandler("/tmp/nwb_export_cronjob.log"))
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s - %(levelname)s - %(message)s",
-        handlers=[
-            logging.StreamHandler(sys.stdout),
-            logging.FileHandler("/tmp/nwb_export_cronjob.log"),
-        ],
+        handlers=handlers,
     )
     try:
         from scripts.conf_file_finding import try_find_conf_file
@@ -134,7 +163,10 @@ def main() -> int:
     time.sleep(1)  # Brief pause for config to load
     try:
         cronjob = NwbExportCronjob()
-        cronjob.run_forever()
+        if arguments.until_idle:
+            cronjob.run_until_idle()
+        else:
+            cronjob.run_forever()
         return 0
     except Exception:
         logger.exception("Fatal error")

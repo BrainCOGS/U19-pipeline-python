@@ -65,7 +65,7 @@ width) and `error_exception` (4095 chars).
 |---|---|---|---|
 | QUEUED → DATA_VALIDATION | `process_data_validation` (`:191-264`) | For each row in `NwbExportModality` for this job, branch on `modality_name` and call that modality's `validate_*_data_exists` function. | Any modality's validator returns `(False, msg)`, or raises — becomes `ValueError`, caught, job → `FAILED`. |
 | DATA_VALIDATION → PROCESSING | `process_nwb_conversion` (`:266-324`) | Parses `export_parameters`, resolves input paths (`resolve_input_paths`), calls `run_conversion_to_file` (shared with the CLI — see §1.3), writes `actual_file_size_gb`. | Missing/unresolvable source files, converter exceptions (including cross-repo `tank_lab_to_nwb` errors — see §5), disk write failures. |
-| PROCESSING → VALIDATION | `process_validation` (`:326-457`) | Opens the written NWB file with `h5py` and checks it has top-level keys; if `nwbinspector` is importable, runs `inspect_nwbfile` and counts errors/warnings. Inserts (or replaces) one `NwbExportValidation` row. | HDF5 won't open, or NWB Inspector reports `ERROR`-importance messages. `nwbinspector` not being installed is *not* a failure — it's skipped and `nwb_inspector_passed` is left `True`. |
+| PROCESSING → VALIDATION | `process_validation` (`:326-457`) | Opens the written NWB file with `h5py` and checks it has top-level keys; if `nwbinspector` is importable, runs `inspect_nwbfile` and counts errors/warnings. Inserts (or replaces) one `NwbExportValidation` row. | HDF5 won't open, or NWB Inspector reports `ERROR`-importance messages. `nwbinspector` not being installed is *not* a failure — it's skipped and `nwb_inspector_passed` is left `True`. If the Inspector itself crashes, the job still goes to review but `nwb_inspector_passed` is `False`. |
 | VALIDATION → UPLOAD | the website (NWB Export Jobs page) | The owner reviews the file, picks one of their registered dandisets, and requests the upload. Not a worker stage. | — |
 | UPLOAD → UPLOADED | `process_upload` | Reads the job's `NwbExportJobDandi` row, checks it targets the configured DANDI server, decrypts the owner's API key for that server, and uploads into the dandiset's draft via `DandiUploadClient`. | No dandiset row, a row for another server, no saved API key, or the DANDI client raising (for example a key that does not own the dandiset). The message is also stored in `upload_error_message`. |
 | UPLOADED → COMPLETED | inline in `pipeline_handler_main` (`:125-131`) | No-op finalize; upload already succeeded. | Not expected to fail. |
@@ -77,15 +77,11 @@ in the code).
 
 ### Entry points
 
-- **Cronjob** — `u19_pipeline/automatic_job/cronjob_nwb_export.py` loads the
-  DataJoint conf, then loops `NwbExportHandler.pipeline_handler_main()` every
-  5 seconds forever, catching and logging any exception that escapes the
-  handler entirely so the process itself never dies. This is the production
-  entry point; wire it into `automatic_job/crontab_example` /
-  `call_cronjob_automatic_job.sh`-style supervision the same way the other
-  `cronjob_*.py` scripts in that directory are run. (`cronjob_nwb_export_enhanced.py`
-  also exists in the same directory — check which one is actually deployed
-  before assuming `cronjob_nwb_export.py` is current.)
+- **Cron job** — `call_cronjob_nwb_export.sh` runs
+  `cronjob_nwb_export_enhanced.py --until-idle`, which works through the queue and
+  exits. Its line in `automatic_job/crontab_example` is commented out until the rollout
+  in [nwb_rollout.md](nwb_rollout.md). Without `--until-idle` the script polls every 5
+  seconds until stopped. `cronjob_nwb_export.py` is an older polling loop.
 - **CLI** — `scripts/run_nwb_export.py` drives a *single* job (or, with no
   `--job-id`, every non-terminal job in submission order) through the same
   stages synchronously and prints progress instead of going through the
@@ -264,7 +260,8 @@ uv sync --extra nwb
 | Status enum | `u19_pipeline/nwb_export_enums.py` |
 | Transition table | `u19_pipeline/nwb_export/state_machine.py` |
 | Handler / stage logic | `u19_pipeline/automatic_job/nwb_export_handler.py` |
-| Cronjob entry point | `u19_pipeline/automatic_job/cronjob_nwb_export.py` |
+| Cron entry point | `u19_pipeline/automatic_job/call_cronjob_nwb_export.sh`, `cronjob_nwb_export_enhanced.py` |
+| Rollout checklist | `docs/nwb_rollout.md` |
 | CLI entry point | `scripts/run_nwb_export.py` |
 | Shared conversion logic | `u19_pipeline/nwb_export/conversion.py` |
 | Validators / size estimators | `u19_pipeline/nwb_production_utils.py` |
